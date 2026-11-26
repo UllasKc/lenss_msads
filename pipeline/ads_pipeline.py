@@ -122,6 +122,9 @@ def _cli_args():
     ap.add_argument("--model")
     ap.add_argument("--fallback-model")
     ap.add_argument("--accounts", help="Comma-separated account IDs (default: all)")
+    ap.add_argument("--campaigns", default="", help='Campaign-level emails: comma-separated campaign IDs, "all", or empty for none')
+    ap.add_argument("--skip-accounts", action="store_true",
+                    help="Only write the campaign emails; keep the account outputs already in the output folder")
     return ap.parse_known_args()[0]
 
 
@@ -1377,6 +1380,137 @@ def write_lenss_tables(all_results, out_dir):
     return {k: len(v) for k, v in rows.items()}
 
 
+# ============================================================================
+# LensS: campaign-level emails. The same stages as an account email, scoped to
+# one campaign: its own row, its keywords, search terms, negative-keyword
+# conflicts and ads (the account's auction insights stay, since competitors
+# compete with the whole account), the market facts ranked against the
+# campaign's own diagnosis, and deterministic figures for the campaign alone.
+# ============================================================================
+
+def campaign_granular(granular, row):
+    """The granular evidence that belongs to one campaign (auction insights stay account-wide)."""
+    out = dict(granular)
+    out["keywords"] = granular["keywords"][granular["keywords"].campaign_id == row["campaign_id"]]
+    out["search_terms"] = granular["search_terms"][granular["search_terms"].campaign_id == row["campaign_id"]]
+    neg = granular["negative_keyword_conflicts"]
+    out["negative_keyword_conflicts"] = neg[(neg.account_id == row["account_id"]) & (neg.blocked_campaign_name == row["campaign_name"])]
+    ads = granular["ads"]
+    out["ads"] = ads[(ads.account_id == row["account_id"]) & (ads.campaign_name == row["campaign_name"])]
+    return out
+
+
+def campaign_rollup(c, account_rollup_result, account_cfg):
+    """The campaign's deterministic figures, in the same shape as account_rollup() so stages 8-10 run unchanged.
+    Revenue opportunity: the campaign's share of the account's opportunity when it is a material campaign
+    (the same figure the account email shows); otherwise the same formula applied to the campaign alone:
+    additional impressions at the vertical benchmark impression share x the campaign's click rate x
+    conversion rate x order value."""
+    row = c.iloc[0]
+    is_pct = float(row["search_impression_share_pct"])
+    share = account_rollup_result["campaign_revenue"].get(row["campaign_name"])
+    if share is not None:
+        inc_revenue, basis = float(share), "its share of the account's revenue opportunity (a material campaign)"
+    else:
+        target = max(account_cfg["benchmark_impression_share_pct"], is_pct)
+        add_impr = float(row["eligible_impressions"]) * (target - is_pct) / 100
+        inc_revenue = add_impr * float(row["ctr_pct"]) / 100 * float(row["conversion_rate_pct"]) / 100 * float(row["avg_order_value"] or 0)
+        basis = "the additional impressions at the vertical benchmark impression share, at the campaign's own conversion economics"
+    return {"is_pct": is_pct, "lost_budget_pct": float(row["impression_share_lost_budget_pct"]),
+            "lost_rank_pct": float(row["impression_share_lost_rank_pct"]), "daily_budget": float(row["daily_budget"]),
+            "inc_revenue": inc_revenue, "campaign_revenue": {row["campaign_name"]: inc_revenue},
+            "in_scope_campaigns": c, "basis": basis, "material": share is not None}
+
+
+def run_stage6_campaign(account_id, account_cfg, row, account_eda, granular_eda):
+    """Stage 6 for one campaign: the same system prompt and schema, with the campaign as the subject."""
+    ml = next((x for x in account_eda["campaigns"] if x["campaign_name"] == row["campaign_name"]), {})
+    cols = STAGE6_COLS + ["campaign_subtype", "bid_strategy", "daily_budget", "clicks", "ctr_pct", "avg_cpc", "conversion_rate_pct",
+                          "cost_per_conversion", "expected_ctr_rating", "ad_relevance_rating", "landing_page_experience_rating"]
+    campaign_json = json.dumps({k: (None if pd.isna(row[k]) else row[k]) for k in cols}, default=str)
+    user = (
+        f"Account: {account_cfg['account_name']} -- vertical: {account_cfg['vertical']}, market: {account_cfg['country']}. "
+        f"Reporting period: {REPORT_PERIOD} vs {PRIOR_PERIOD}.\n\n"
+        f"THIS EMAIL IS ABOUT ONE CAMPAIGN ONLY: \"{row['campaign_name']}\" ({row['campaign_id']}).\n"
+        f"Campaign data (JSON):\n{campaign_json}\n\n"
+        f"Where it sits in the account (exploratory statistics, evidence not a conclusion): {json.dumps(ml)}\n\n"
+        f"Keyword-level evidence for this campaign:\n{json.dumps(granular_eda['keyword_level'], default=str)}\n\n"
+        f"Search-term-level evidence for this campaign:\n{json.dumps(granular_eda['search_term_level'], default=str)}\n\n"
+        f"Negative-keyword conflicts blocking this campaign:\n{json.dumps(granular_eda['negative_keyword_level'], default=str)}\n\n"
+        f"Ad-copy strength ratings for this campaign:\n{json.dumps(granular_eda['ad_strength'], default=str)}\n\n"
+        f"Auction-insight position of the account vs. named competitors:\n{json.dumps(granular_eda['auction_insights'], default=str)}\n\n"
+        "Analyze this campaign. campaign_findings must contain exactly one entry, for this campaign. Build 2-4 "
+        "recommendation_cards for this campaign only, from whichever evidence above is most material; if the campaign is "
+        "healthy, say so and recommend how to scale it. primary_constraint describes this campaign."
+    )
+    return structured_call(f"stage6:{row['campaign_id']}", MODEL, STAGE6_SYSTEM, user, AdsAnalysis, max_tokens=7000)
+
+
+def run_campaign(row, account_cfg, df, granular):
+    account_id = row["account_id"]
+    g_account = preprocess_account(df, account_id)
+    account_eda = compute_eda(g_account)
+    account_ro = account_rollup(g_account, account_cfg)
+    c = g_account[g_account.campaign_id == row["campaign_id"]].copy()
+    gran = campaign_granular(granular, row)
+    granular_eda = compute_granular_eda(account_id, gran)
+    market_evidence = extract_market_evidence(account_cfg["vertical"])
+    ro = campaign_rollup(c, account_ro, account_cfg)
+    opp_sizing = opportunity_sizing(c, ro, account_cfg)
+    ads_analysis = run_stage6_campaign(account_id, account_cfg, c.iloc[0], account_eda, granular_eda)
+    diagnosis_text = ads_analysis.account_level_diagnosis + " " + " ".join(ads_analysis.notable_patterns)
+    ranked = rank_evidence_by_relevance(market_evidence, diagnosis_text)
+    market_mapping = run_stage8(row["campaign_id"], account_cfg, ads_analysis, ranked, ro)
+    email = run_stage9(row["campaign_id"], account_cfg, ads_analysis, market_mapping, ro, opp_sizing)
+    accent = ACCENTS[account_cfg["vertical"]]
+    pdf_name = f"campaign_email_{row['campaign_id'].lower()}.pdf"
+    render_email_pdf(account_id, account_cfg, email, ads_analysis, market_mapping, opp_sizing, ro, c, granular_eda,
+                     OUTPUT_DIR / pdf_name, accent)
+    return {
+        "scope": "campaign", "account_id": account_id, "campaign_id": row["campaign_id"], "campaign_name": row["campaign_name"],
+        "model": MODEL, "models_used": sorted({x["model"] for x in LEDGER.calls if x["label"].endswith(row["campaign_id"])}),
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "pdf_file": pdf_name,
+        "account": {k: account_cfg[k] for k in ("account_name", "vertical", "country", "country_code", "currency", "currency_symbol",
+                                                 "narrative")} | {"accent": accent},
+        "rollup": {"impression_share_pct": round(ro["is_pct"], 2), "lost_budget_pct": round(ro["lost_budget_pct"], 2),
+                   "lost_rank_pct": round(ro["lost_rank_pct"], 2), "daily_budget": round(ro["daily_budget"], 2),
+                   "revenue_opportunity": round(float(ro["inc_revenue"]), 2),
+                   "campaign_revenue": {k: round(float(v), 2) for k, v in ro["campaign_revenue"].items()},
+                   "benchmark_impression_share_pct": account_cfg["benchmark_impression_share_pct"],
+                   "basis": ro["basis"], "material": ro["material"]},
+        "charts": {"account_vs_benchmark": account_vs_benchmark_data(account_cfg, ro), "demand_trend": demand_trend_data(account_cfg),
+                   "cards": [card_chart_data(card.model_dump(), c, granular_eda) for card in ads_analysis.recommendation_cards]},
+        "granular_eda": {k: v for k, v in granular_eda.items() if not k.startswith("_raw")},
+        "opportunity_sizing": opp_sizing, "market_evidence_ranked": ranked,
+        "ads_analysis": ads_analysis.model_dump(), "market_mapping": market_mapping.model_dump(), "email_copy": email.model_dump(),
+    }
+
+
+def write_campaign_table(results, out_dir):
+    """lenss_campaign_emails.jsonl: this run's campaign emails merged with earlier runs' (by campaign ID)."""
+    rows = {}
+    previous = FINAL_OUTPUT_DIR / "lenss_campaign_emails.jsonl"
+    if previous.exists():
+        for line in previous.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                r = json.loads(line)
+                rows[r["campaign_id"]] = r
+    for r in results:
+        em = r["email_copy"]
+        rows[r["campaign_id"]] = {
+            "campaign_id": r["campaign_id"], "account_id": r["account_id"], "campaign_name": r["campaign_name"],
+            "primary_constraint": r["ads_analysis"]["primary_constraint"], "urgency": r["market_mapping"]["urgency_0_to_1"],
+            "revenue_opportunity": r["rollup"]["revenue_opportunity"], "recommendation_count": len(r["ads_analysis"]["recommendation_cards"]),
+            "email_subject": em["subject"], "email_headline": em["banner_headline"], "email_hook": em["hook"],
+            "email_why_now": " | ".join(em["why_now_bullets"]), "email_call_to_action": em["fix_body"],
+            "pdf_file": r["pdf_file"], "model": r["model"], "generated_at": r["generated_at"], "result_json": json.dumps(r),
+        }
+    with open(out_dir / "lenss_campaign_emails.jsonl", "w", encoding="utf-8") as fh:
+        for r in rows.values():
+            fh.write(json.dumps(r) + "\n")
+    return len(rows)
+
+
 def main():
     t0 = time.time()
     print(f"Inputs: {INPUT_DIR}\nOutputs: {FINAL_OUTPUT_DIR}\nModel: {MODEL} (fallback {FALLBACK_MODEL})")
@@ -1384,7 +1518,7 @@ def main():
     granular = load_granular_data()  # STEP 1 (keyword/search-term/negative/ad/auction grain)
     wanted = set(_ARGS.accounts.split(",")) if _ARGS.accounts else None
     all_results = []
-    for account_id, account_cfg in ACCOUNTS.items():
+    for account_id, account_cfg in ([] if _ARGS.skip_accounts else ACCOUNTS.items()):
         if wanted and account_id not in wanted:
             continue
         print(f"\n=== {account_id} ({account_cfg['vertical']}) ===")
@@ -1394,9 +1528,30 @@ def main():
               f"recommendation_cards: {len(result['ads_analysis']['recommendation_cards'])}")
         (OUTPUT_DIR / f"{account_id}_full_result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
 
-    report_path = write_validation_report(all_results, time.time() - t0)
-    counts = write_lenss_tables(all_results, OUTPUT_DIR)
-    print(f"\nValidation report: {report_path.name}; LensS tables: {counts}")
+    # Campaign-level emails (--campaigns all | ID,ID,...).
+    spec = (_ARGS.campaigns or "").strip()
+    rows = df if spec.lower() == "all" else df[df.campaign_id.isin([x.strip() for x in spec.split(",") if x.strip()])]
+    unknown = set(x.strip() for x in spec.split(",") if x.strip() and spec.lower() != "all") - set(rows.campaign_id)
+    if unknown:
+        raise SystemExit(f"Unknown campaign IDs: {sorted(unknown)}")
+    campaign_results = []
+    for _, row in rows.iterrows():
+        print(f"\n=== campaign {row['campaign_id']} ({row['campaign_name']}) ===")
+        r = run_campaign(row, ACCOUNTS[row["account_id"]], df, granular)
+        campaign_results.append(r)
+        print(f"  constraint: {r['ads_analysis']['primary_constraint']}  cards: {len(r['ads_analysis']['recommendation_cards'])}  "
+              f"opportunity: {r['rollup']['revenue_opportunity']:,.0f}")
+    if campaign_results or not (FINAL_OUTPUT_DIR / "lenss_campaign_emails.jsonl").exists():
+        n = write_campaign_table(campaign_results, OUTPUT_DIR)
+        print(f"Campaign emails: {len(campaign_results)} written this run, {n} in total")
+
+    if _ARGS.skip_accounts:
+        counts = "account outputs kept from the earlier run"
+    else:
+        report_path = write_validation_report(all_results, time.time() - t0)
+        counts = write_lenss_tables(all_results, OUTPUT_DIR)
+        print(f"\nValidation report: {report_path.name}")
+    print(f"LensS tables: {counts}")
     print(json.dumps(LEDGER.summary(), indent=2))
     FINAL_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     for f in OUTPUT_DIR.iterdir():

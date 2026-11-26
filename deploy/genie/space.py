@@ -13,7 +13,7 @@ import uuid
 TABLES = [
     "business_rules_config",
     "qry_portfolio_kpis", "qry_account_summary", "qry_campaign_performance",
-    "qry_recommendations", "qry_campaign_findings", "qry_market_support", "qry_market_evidence", "qry_account_email",
+    "qry_recommendations", "qry_campaign_findings", "qry_market_support", "qry_market_evidence", "qry_account_email", "qry_campaign_email",
     "qry_keyword_performance", "qry_search_terms", "qry_negative_keyword_conflicts", "qry_ad_strength", "qry_auction_insights",
     "qry_monthly_trend", "qry_device_mix",
     "qry_cc_priority_campaigns", "qry_cc_campaign_type", "qry_cc_share_loss",

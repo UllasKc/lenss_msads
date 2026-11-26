@@ -207,3 +207,11 @@ SELECT account_id, account_name, vertical, country, email_subject, email_headlin
        email_call_to_action, pdf_file, model, generated_at
 FROM {{catalog}}.{{prefix}}_silver.pipeline_accounts;
 COMMENT ON TABLE {{catalog}}.{{prefix}}_gold.qry_account_email IS 'The recommendation email drafted for each account: subject, banner headline, opening hook, the "why now" bullets (" | " separated), the call to action, the PDF file name, the model that wrote the copy and when.';
+
+CREATE OR REPLACE VIEW {{catalog}}.{{prefix}}_gold.qry_campaign_email AS
+SELECT e.campaign_id, e.account_id, e.campaign_name, c.vertical, c.currency, e.primary_constraint, e.urgency,
+       e.revenue_opportunity, e.recommendation_count, e.email_subject, e.email_headline, e.email_hook, e.email_why_now,
+       e.email_call_to_action, e.pdf_file, e.model, e.generated_at
+FROM {{catalog}}.{{prefix}}_silver.pipeline_campaign_emails e
+LEFT JOIN {{catalog}}.{{prefix}}_silver.campaigns c ON c.campaign_id = e.campaign_id;
+COMMENT ON TABLE {{catalog}}.{{prefix}}_gold.qry_campaign_email IS 'Campaign-level recommendation emails, one row per campaign that has one (which campaigns get one is a deploy setting): the campaign diagnosis (primary_constraint), urgency, revenue opportunity (the campaign''s share of the account opportunity when material, else sized for the campaign alone), number of recommendations, subject, headline, hook, why-now bullets (" | " separated), call to action, PDF file, model and when it was drafted.';

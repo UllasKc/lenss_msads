@@ -7,9 +7,11 @@ Creates/updates, idempotently and in order:
   schemas    catalog (optional) + bronze/silver/gold/context schemas + raw_files and pipeline_outputs volumes
   ingest     uploads the ads-data CSVs and market PDFs, lands the CSVs as bronze tables (and the
              data dictionary workbook, when present, as context tables)
-  pipeline   runs the ML + NLP + GenAI recommendation pipeline as a serverless Databricks job
+  pipeline   runs the ML + NLP + GenAI recommendation pipeline (account emails) as a serverless Databricks job
              (model serving, no API keys) and loads its outputs as bronze tables. A full deploy
              reuses the last run's outputs when they exist; name it in --only to run it again.
+  campaigns  campaign-level emails for config pipeline_campaigns ("all" or a list); a full deploy makes only
+             the missing ones, --only campaigns writes them again
   transform  silver typed tables, gold rules config, certified views
   views      Command Center and Explorer views
   summary    writes the Command Center's executive summary to gold.exec_summary (no LLM)
@@ -39,7 +41,7 @@ from pathlib import Path
 
 DEPLOY_DIR = Path(__file__).resolve().parent
 REPO_DIR = DEPLOY_DIR.parent
-STEPS = ["schemas", "ingest", "pipeline", "transform", "views", "summary", "genie", "lakebase", "app", "smoke", "routing"]
+STEPS = ["schemas", "ingest", "pipeline", "campaigns", "transform", "views", "summary", "genie", "lakebase", "app", "smoke", "routing"]
 # Run only when named in --only: the live routing test takes 10-15 minutes and real engine calls.
 ON_REQUEST = {"routing"}
 
@@ -222,6 +224,8 @@ def load_config(path: Path) -> dict:
         # The recommendation pipeline (deploy step "pipeline"): its model serving endpoints.
         "pipeline_model": "databricks-gpt-oss-120b",
         "pipeline_fallback_model": "databricks-llama-4-maverick",
+        # Campaign-level emails: "all", or a list of campaign IDs ([] = none). One email takes about a minute.
+        "pipeline_campaigns": [],
         "genie_space_title": "LensS Microsoft Ads Analytics",
         "genie_space_id": None,
         "lakebase_project": "lenss-collections-app",
@@ -387,63 +391,116 @@ def output_exists(db: Databricks, cfg: dict) -> bool:
     return db.run("fs", "ls", f"dbfs:{out}/lenss_accounts.jsonl", check=False, output_json=False) is not None
 
 
-def step_pipeline(db: Databricks, sql: Sql, cfg: dict, state: dict, explicit: bool) -> None:
-    """The recommendation pipeline (pipeline/ads_pipeline.py: ML + NLP + GenAI) as a one-time serverless job.
-
-    Reads the inputs from the raw_files volume, calls the configured model serving endpoints as the
-    job's run-as identity (the person deploying), and writes the emails (PDF), the full results (JSON)
-    and flat JSON-lines tables to the pipeline_outputs volume, which are then loaded as bronze tables.
-    The emails are written by a model, so they change on every run: a full deploy reuses the last
-    run's outputs when there are some; `--only pipeline` (or any --only naming it) runs it again.
-    """
-    c, p = cfg["catalog"], cfg["schema_prefix"]
+def run_pipeline_job(db: Databricks, cfg: dict, state: dict, extra: list[str], what: str) -> None:
+    """Runs pipeline/ads_pipeline.py as a one-time serverless job (model serving, no keys) and waits for it."""
     paths = volume_paths(cfg)
-    if explicit or not output_exists(db, cfg):
-        code_dir = f"/Workspace/Users/{state['user']}/{cfg['app_name']}-pipeline"
-        db.run("workspace", "mkdirs", code_dir, output_json=False)
-        for f in PIPELINE_CODE:
-            db.run("workspace", "import", f"{code_dir}/{f}", "--file", str(REPO_DIR / "pipeline" / f),
-                   "--format", "AUTO", "--overwrite", output_json=False)
-        for ep in (cfg["pipeline_model"], cfg["pipeline_fallback_model"]):
-            if ep and db.run("serving-endpoints", "get", ep, check=False) is None:
-                raise DeployError(f"Pipeline model endpoint '{ep}' not found in this workspace (config pipeline_model)")
-        body = {
-            "run_name": f"{cfg['app_name']} recommendation pipeline",
-            "tasks": [{
-                "task_key": "pipeline",
-                "spark_python_task": {
-                    "python_file": f"{code_dir}/ads_pipeline.py",
-                    "parameters": ["--input-dir", paths["input"], "--output-dir", paths["output"],
-                                   "--model", cfg["pipeline_model"], "--fallback-model", cfg["pipeline_fallback_model"] or ""],
-                },
-                "environment_key": "pipeline",
-                "timeout_seconds": 3600,
-            }],
-            "environments": [{"environment_key": "pipeline",
-                              "spec": {"environment_version": "2", "dependencies": PIPELINE_DEPENDENCIES}}],
-        }
-        log(f"Running the recommendation pipeline as a serverless job ({cfg['pipeline_model']}; a few minutes)…")
-        sub = db.run("jobs", "submit", "--no-wait", json_body=body)
-        run_id = sub["run_id"]
-        state["pipeline_run_id"] = run_id
-        while True:
-            run = db.run("jobs", "get-run", str(run_id))
-            life = run["state"]["life_cycle_state"]
-            if life in ("TERMINATED", "SKIPPED", "INTERNAL_ERROR"):
-                break
-            time.sleep(15)
-        result = run["state"].get("result_state")
-        if result != "SUCCESS":
-            task_run = (run.get("tasks") or [{}])[0].get("run_id")
-            out = db.run("jobs", "get-run-output", str(task_run), check=False) if task_run else None
-            detail = (out or {}).get("error") or run["state"].get("state_message")
-            raise DeployError(f"Pipeline job {run_id} ended {result}: {detail}\n  {run.get('run_page_url', '')}")
-        log(f"Pipeline job {run_id} succeeded ({run.get('run_page_url', '')})")
-    else:
-        log("Reusing the last pipeline run's outputs (run `--only pipeline` to write the emails again)")
+    code_dir = f"/Workspace/Users/{state['user']}/{cfg['app_name']}-pipeline"
+    db.run("workspace", "mkdirs", code_dir, output_json=False)
+    for f in PIPELINE_CODE:
+        db.run("workspace", "import", f"{code_dir}/{f}", "--file", str(REPO_DIR / "pipeline" / f),
+               "--format", "AUTO", "--overwrite", output_json=False)
+    for ep in (cfg["pipeline_model"], cfg["pipeline_fallback_model"]):
+        if ep and db.run("serving-endpoints", "get", ep, check=False) is None:
+            raise DeployError(f"Pipeline model endpoint '{ep}' not found in this workspace (config pipeline_model)")
+    body = {
+        "run_name": f"{cfg['app_name']} recommendation pipeline ({what})",
+        "tasks": [{
+            "task_key": "pipeline",
+            "spark_python_task": {
+                "python_file": f"{code_dir}/ads_pipeline.py",
+                "parameters": ["--input-dir", paths["input"], "--output-dir", paths["output"],
+                               "--model", cfg["pipeline_model"], "--fallback-model", cfg["pipeline_fallback_model"] or ""] + extra,
+            },
+            "environment_key": "pipeline",
+            # About a minute per email: 22 campaign emails plus 3 account emails fit well inside.
+            "timeout_seconds": 3 * 3600,
+        }],
+        "environments": [{"environment_key": "pipeline",
+                          "spec": {"environment_version": "2", "dependencies": PIPELINE_DEPENDENCIES}}],
+    }
+    log(f"Running the recommendation pipeline as a serverless job: {what} ({cfg['pipeline_model']})...")
+    sub = db.run("jobs", "submit", "--no-wait", json_body=body)
+    run_id = sub["run_id"]
+    state["pipeline_run_id"] = run_id
+    while True:
+        run = db.run("jobs", "get-run", str(run_id))
+        if run["state"]["life_cycle_state"] in ("TERMINATED", "SKIPPED", "INTERNAL_ERROR"):
+            break
+        time.sleep(15)
+    result = run["state"].get("result_state")
+    if result != "SUCCESS":
+        task_run = (run.get("tasks") or [{}])[0].get("run_id")
+        out = db.run("jobs", "get-run-output", str(task_run), check=False) if task_run else None
+        detail = (out or {}).get("error") or run["state"].get("state_message")
+        raise DeployError(f"Pipeline job {run_id} ended {result}: {detail}\n  {run.get('run_page_url', '')}")
+    log(f"Pipeline job {run_id} succeeded ({run.get('run_page_url', '')})")
+
+
+CAMPAIGN_EMAIL_SCHEMA = ("campaign_id STRING, account_id STRING, campaign_name STRING, primary_constraint STRING, urgency DOUBLE, "
+                         "revenue_opportunity DOUBLE, recommendation_count BIGINT, email_subject STRING, email_headline STRING, "
+                         "email_hook STRING, email_why_now STRING, email_call_to_action STRING, pdf_file STRING, model STRING, "
+                         "generated_at STRING, result_json STRING")
+
+
+def load_pipeline_tables(db: Databricks, sql: Sql, cfg: dict) -> None:
+    c, p = cfg["catalog"], cfg["schema_prefix"]
+    out = volume_paths(cfg)["output"]
     for name in PIPELINE_TABLES:
-        n = load_csv_table(sql, f"{paths['output']}/lenss_{name}.jsonl", f"{c}.{p}_bronze.pipeline_{name}", fmt="json")
+        n = load_csv_table(sql, f"{out}/lenss_{name}.jsonl", f"{c}.{p}_bronze.pipeline_{name}", fmt="json")
         log(f"  lenss_{name}.jsonl -> {p}_bronze.pipeline_{name} ({n} rows)")
+    # Campaign emails: none until the campaigns step has generated some, so the file may be missing or empty.
+    table = f"{c}.{p}_bronze.pipeline_campaign_emails"
+    n = 0
+    try:
+        n = load_csv_table(sql, f"{out}/lenss_campaign_emails.jsonl", table, fmt="json")
+    except DeployError:
+        sql.execute(f"CREATE OR REPLACE TABLE {table} ({CAMPAIGN_EMAIL_SCHEMA})")
+    log(f"  lenss_campaign_emails.jsonl -> {p}_bronze.pipeline_campaign_emails ({n} rows)")
+
+
+def configured_campaigns(sql: Sql, cfg: dict) -> list:
+    """Config pipeline_campaigns: "all", or a list of campaign IDs (empty: no campaign emails)."""
+    want = cfg.get("pipeline_campaigns") or []
+    c, p = cfg["catalog"], cfg["schema_prefix"]
+    if isinstance(want, str) and want.lower() == "all":
+        return [r[0] for r in sql.execute(f"SELECT campaign_id FROM {c}.{p}_bronze.campaigns ORDER BY campaign_id")]
+    if isinstance(want, str):
+        want = [x.strip() for x in want.split(",") if x.strip()]
+    return list(want)
+
+
+def step_pipeline(db: Databricks, sql: Sql, cfg: dict, state: dict, explicit: bool) -> None:
+    """The account emails: the recommendation pipeline (ML + NLP + GenAI) as a serverless job, outputs loaded
+    as bronze tables. The emails are written by a model, so they change on every run: a full deploy reuses
+    the last run's outputs when there are some; `--only pipeline` runs it again (campaign emails included)."""
+    if explicit or not output_exists(db, cfg):
+        campaigns = configured_campaigns(sql, cfg)
+        run_pipeline_job(db, cfg, state, ["--campaigns", ",".join(campaigns)] if campaigns else [],
+                         "3 account emails" + (f" + {len(campaigns)} campaign emails" if campaigns else ""))
+    else:
+        log("Reusing the last pipeline run's account emails (run `--only pipeline` to write them again)")
+    load_pipeline_tables(db, sql, cfg)
+
+
+def step_campaigns(db: Databricks, sql: Sql, cfg: dict, state: dict, explicit: bool) -> None:
+    """Campaign-level emails for the campaigns in config pipeline_campaigns ("all" or a list). A full deploy
+    generates only the missing ones; `--only campaigns` writes all the configured ones again. Account
+    outputs are left as they are."""
+    want = configured_campaigns(sql, cfg)
+    if not want:
+        log("No campaign emails configured (pipeline_campaigns)")
+        return
+    c, p = cfg["catalog"], cfg["schema_prefix"]
+    try:
+        have = {r[0] for r in sql.execute(f"SELECT campaign_id FROM {c}.{p}_bronze.pipeline_campaign_emails")}
+    except DeployError:
+        have = set()
+    todo = want if explicit else [x for x in want if x not in have]
+    if not todo:
+        log(f"Campaign emails: all {len(want)} configured campaigns already have one (`--only campaigns` writes them again)")
+        return
+    run_pipeline_job(db, cfg, state, ["--skip-accounts", "--campaigns", ",".join(todo)], f"{len(todo)} campaign email(s)")
+    load_pipeline_tables(db, sql, cfg)
 
 
 def step_views(sql: Sql, cfg: dict) -> None:
@@ -1358,6 +1415,8 @@ def main() -> None:
                 step_ingest(db, sql, cfg)
             elif step == "pipeline":
                 step_pipeline(db, sql, cfg, state, explicit=bool(args.only and "pipeline" in args.only.split(",")))
+            elif step == "campaigns":
+                step_campaigns(db, sql, cfg, state, explicit=bool(args.only and "campaigns" in args.only.split(",")))
             elif step == "transform":
                 step_transform(sql, cfg)
             elif step == "views":
@@ -1381,7 +1440,7 @@ def main() -> None:
                 if "app_url" not in state:
                     raise DeployError("'routing' needs a deployed app — run the app step first.")
                 step_routing(cfg, state, db)
-            if step in ("ingest", "pipeline", "transform", "views", "summary"):
+            if step in ("ingest", "pipeline", "campaigns", "transform", "views", "summary"):
                 # New gold data or views → cached answers may be wrong. One stamp per run, so a full deploy bumps once.
                 bump_cache_version(db, cfg, state, cfg_path, "data", run_stamp)
         save_state(cfg_path, state)

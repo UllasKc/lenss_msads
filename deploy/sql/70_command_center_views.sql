@@ -45,3 +45,9 @@ CREATE OR REPLACE VIEW {{catalog}}.{{prefix}}_gold.qry_pipeline_results AS
 SELECT account_id, pdf_file, model, generated_at, result_json
 FROM {{catalog}}.{{prefix}}_silver.pipeline_accounts;
 COMMENT ON TABLE {{catalog}}.{{prefix}}_gold.qry_pipeline_results IS 'Each account''s full recommendation-pipeline result as JSON (diagnosis, cards, market mapping, email copy, chart data), for the app''s email page. Internal to the app; ask qry_account_email, qry_recommendations or qry_market_support instead.';
+
+-- The account manager's campaign email page: each campaign email's full result (JSON), internal to the app.
+CREATE OR REPLACE VIEW {{catalog}}.{{prefix}}_gold.qry_campaign_pipeline_results AS
+SELECT campaign_id, account_id, pdf_file, model, generated_at, result_json
+FROM {{catalog}}.{{prefix}}_silver.pipeline_campaign_emails;
+COMMENT ON TABLE {{catalog}}.{{prefix}}_gold.qry_campaign_pipeline_results IS 'Each campaign email''s full pipeline result as JSON, for the app''s campaign page. Internal to the app; ask qry_campaign_email instead.';

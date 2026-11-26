@@ -18,7 +18,7 @@ from .common import current_user_email, json_body
 router = APIRouter()
 
 # Gold objects the assistant does not answer from: the app's own internals.
-NOT_SOURCES = {"qry_rules", "qry_explorer_base", "qry_platform_cost", "qry_pipeline_results"}
+NOT_SOURCES = {"qry_rules", "qry_explorer_base", "qry_platform_cost", "qry_pipeline_results", "qry_campaign_pipeline_results"}
 _sources_memo: dict = {}
 
 

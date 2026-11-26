@@ -44,3 +44,5 @@ CREATE OR REPLACE TABLE {{catalog}}.{{prefix}}_silver.pipeline_market_facts AS
 SELECT * FROM {{catalog}}.{{prefix}}_bronze.pipeline_market_facts;
 CREATE OR REPLACE TABLE {{catalog}}.{{prefix}}_silver.pipeline_campaign_ml AS
 SELECT * FROM {{catalog}}.{{prefix}}_bronze.pipeline_campaign_ml;
+CREATE OR REPLACE TABLE {{catalog}}.{{prefix}}_silver.pipeline_campaign_emails AS
+SELECT * FROM {{catalog}}.{{prefix}}_bronze.pipeline_campaign_emails;

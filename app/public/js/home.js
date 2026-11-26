@@ -264,8 +264,9 @@ function fillAccountPicker() {
 function fillCampaignPicker() {
   const list = campaignsOf(AM.account);
   amCampaign.disabled = !AM.account;
+  const mails = AM.campaignEmails || new Set();
   amCampaign.innerHTML = `<option value="">All campaigns${AM.account ? ` (${list.length})` : ''}</option>` + list.map(c =>
-    `<option value="${esc(c.campaign_id)}">${esc(c.campaign_name)} · ${esc(c.campaign_type)}</option>`).join('');
+    `<option value="${esc(c.campaign_id)}">${esc(c.campaign_name)} · ${esc(c.campaign_type)}${mails.has(c.campaign_id) ? ' · ✉ email' : ''}</option>`).join('');
   amCampaign.value = AM.campaign;
 }
 amAccount.addEventListener('change', () => selectAccount(amAccount.value));
@@ -298,6 +299,8 @@ async function selectAccount(aid) {
   catch (err) { body.innerHTML = `<div class="card panel"><div class="fail-b">This account could not be loaded: ${esc(err.message)}</div></div>`; return; }
   if (AM.account !== aid || AM.campaign) return;   // the person moved on while it loaded
   AM.data = d;
+  AM.campaignEmails = new Set(d.campaignEmails || []);
+  fillCampaignPicker();
   renderAccount(d);
 }
 
@@ -315,7 +318,7 @@ const sumBy = (rows, k) => rows.reduce((t, r) => t + (num(r[k]) || 0), 0);
 
 function campaignsTable(rows, cur) {
   return `<div class="table-scroll"><table class="nice"><thead><tr><th>Campaign</th><th>Type</th><th>Constraint</th><th>Spend</th><th>Budget used</th><th>Impression share</th><th>Lost to rank · budget</th><th>ROAS</th><th>Opportunity</th><th>Pipeline finding</th></tr></thead><tbody>
-  ${rows.map(c => `<tr class="click" data-open-campaign="${esc(c.campaign_id)}"><td><b>${esc(c.campaign_name)}</b><div class="muted mono">${esc(c.campaign_id)}</div></td>
+  ${rows.map(c => `<tr class="click" data-open-campaign="${esc(c.campaign_id)}"><td><b>${esc(c.campaign_name)}</b>${(AM.campaignEmails || new Set()).has(c.campaign_id) ? ' <span class="xp-tag ok">✉ email</span>' : ''}<div class="muted mono">${esc(c.campaign_id)}</div></td>
     <td>${esc(c.campaign_type)}<div class="muted">${esc(c.campaign_subtype || '')}</div></td><td>${consChip(c.constraint_label)}</td>
     <td>${money(c.spend, cur)}</td><td>${pc(c.budget_utilization_pct, 0)}</td><td>${pc(c.impression_share_pct)}</td>
     <td>${pc(c.lost_to_rank_pct, 0)} · ${pc(c.lost_to_budget_pct, 0)}</td><td>${roas(c.roas)}</td>
@@ -413,7 +416,7 @@ function emailHtml(d) {
     <b>${esc(name)}</b>Material contributor to this quarter's missed opportunity.<br>Estimated opportunity here: <em>${moneyFull(rev, sym)}</em></button>`).join('');
   return `<article class="email" style="--acc:${esc(acc.accent || ACCENT[acc.vertical] || '#2E4057')}">
     <div class="em-head"><span>From:</span><b>Seller, Paid Search Advertising</b><span>To:</span><b>Customer contact, ${esc(String(acc.vertical || '').toLowerCase())} advertiser</b><span>Subject:</span><b>${esc(ec.subject)}</b></div>
-    <div class="em-banner"><small>Paid Search Account Review</small><h2>${esc(ec.banner_headline)}</h2></div>
+    <div class="em-banner"><small>${e.scope === 'campaign' ? `Paid Search Campaign Review · ${esc(e.campaign_name)}` : 'Paid Search Account Review'}</small><h2>${esc(ec.banner_headline)}</h2></div>
     <div class="em-body">
       <p>Hi [Customer name],</p><p>${esc(ec.hook)}</p>
       <div class="em-box"><h3>Why now</h3><ul>${(ec.why_now_bullets || []).map(b => `<li>${rich(b)}</li>`).join('')}</ul></div>
@@ -433,7 +436,7 @@ function emailHtml(d) {
       <div class="em-box"><h3>${esc(ec.fix_title)}</h3><ul><li>${esc(ec.fix_body)}</li></ul></div>
       <p class="em-sign">Best regards,<br>[Seller name]</p><p class="em-ps">${esc(ec.ps)}</p>
     </div>
-    <div class="em-foot">Synthetic data for internal pilot development only · ML + GenAI pipeline output · ${esc(acc.account_name || '')}</div>
+    <div class="em-foot">Synthetic data for internal pilot development only · ML + GenAI pipeline output · ${esc(acc.account_name || '')}${e.scope === 'campaign' ? ` · ${esc(e.campaign_name)}` : ''}</div>
   </article>`;
 }
 
@@ -494,6 +497,7 @@ async function selectCampaign(cid) {
     [d, acct] = await Promise.all([getJson(`/api/dashboard/campaign/${encodeURIComponent(cid)}`), getJson(`/api/dashboard/account/${encodeURIComponent(AM.account)}`).catch(() => null)]);
   } catch (err) { body.innerHTML = `<div class="card panel"><div class="fail-b">This campaign could not be loaded: ${esc(err.message)}</div></div>`; return; }
   if (AM.campaign !== cid) return;
+  if (acct) { AM.campaignEmails = new Set(acct.campaignEmails || []); fillCampaignPicker(); }
   renderCampaign(d, acct);
 }
 
@@ -501,6 +505,8 @@ function renderCampaign(d, acct) {
   const c = d.campaign || {};
   const cur = c.currency;
   setActions(`<button class="btn ghost" id="amBack">${icon('back')}All campaigns of ${esc(c.account_id)}</button>
+    ${d.email && d.pdfAvailable ? `<a class="btn" href="/api/dashboard/pdf/campaign/${encodeURIComponent(c.campaign_id)}">${icon('download')}Download PDF</a>` : ''}
+    ${d.email ? `<button class="btn ghost" id="amCopy">${icon('copy')}Copy email</button>` : ''}
     <button class="btn ghost" data-ask="${esc(`What is happening in the campaign "${c.campaign_name}" (${c.campaign_id}) and what should the customer change?`)}" data-mode="agent">${icon('spark')}Ask LensS</button>`);
   document.getElementById('amBack').addEventListener('click', () => selectAccount(c.account_id));
   const finding = String(c.has_finding) === '1';
@@ -532,9 +538,17 @@ function renderCampaign(d, acct) {
         ['Landing page', c.landing_page_experience_rating], ['Policy issues', count(c.policy_issues_count)]].map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v ?? '—')}</b></div>`).join('')}</div></div></div>`);
   html.push(`<div class="grid two" style="margin-top:14px"><div class="card panel"><div class="panel-head"><div><h3>Month by month</h3><div class="panel-sub">Spend (${esc(cur)}) and conversions in the report period.</div></div></div><div class="chart-box"><canvas id="cpTrend"></canvas></div></div>
     <div class="card panel"><div class="panel-head"><div><h3>Device mix</h3><div class="panel-sub">Share of impressions, clicks and spend by device.</div></div></div><div class="chart-box"><canvas id="cpDevice"></canvas></div></div></div>`);
+  const e = d.email;
+  html.push(`<section class="am-sec"><h2>${icon('mail')} The campaign email <span class="sect-note">${e
+    ? `about this campaign only, ready to send${e.generated_at ? ` · drafted ${esc(String(e.generated_at).slice(0, 10))} by ${esc((e.models_used || [e.model]).join(', '))}` : ''}`
+    : 'not generated for this campaign'}</span></h2>
+    ${e ? emailHtml({ email: e, campaigns: [c] })
+      : `<div class="card panel"><p class="diag">No campaign-level email has been generated for this campaign in this workspace. The account's email covers it${share ? ` (its share: <b>${moneyFull(share, acct.email.account.currency_symbol)}</b>)` : ''}: <button class="ask-link plain" data-open-account="${esc(c.account_id)}">open the account email</button>.</p>
+         <p class="muted" style="font-size:12.5px">Campaign emails are generated by the deploy's <code>campaigns</code> step for the campaigns in the deploy config (<code>pipeline_campaigns</code>).${(AM.campaignEmails || new Set()).size ? ` In this account: ${[...AM.campaignEmails].map(x => `<button class="ask-link plain" data-open-campaign="${esc(x)}">${esc(x)}</button>`).join(', ')}.` : ''}</p></div>`}</section>`);
   const hasDetail = (d.keywords || []).length + (d.searchTerms || []).length + (d.negatives || []).length + (d.ads || []).length;
   html.push(`<section class="am-sec"><h2>The evidence underneath</h2><div class="card panel">${hasDetail ? evidenceTabs(d, cur, 'campaign') : '<div class="muted">No keyword, search-term, negative-keyword or ad detail was pulled for this campaign (the detail covers the campaigns analysts dig into).</div>'}</div></section>`);
   document.getElementById('amBody').innerHTML = html.join('');
+  if (e) { drawEmailCharts(e); document.getElementById('amCopy')?.addEventListener('click', (ev) => copyEmail(d, ev.currentTarget)); }
   const tr = d.trend || [];
   chart(document.getElementById('cpTrend'), { type: 'bar', data: { labels: tr.map(t => t.month_label), datasets: [
     { label: `Spend (${cur})`, data: tr.map(t => num(t.spend)), backgroundColor: '#0B6E99', borderRadius: 6, yAxisID: 'y' },

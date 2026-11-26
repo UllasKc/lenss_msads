@@ -143,9 +143,21 @@ async def _campaign_ids() -> list[str]:
     return [r["campaign_id"] for r in value]
 
 
+def _email_of(result: list[dict]) -> dict | None:
+    """The email and its evidence from a pipeline result row (not the pipeline's intermediate EDA tables)."""
+    if not result or not result[0].get("result_json"):
+        return None
+    try:
+        r = _finite(json.loads(result[0]["result_json"]))
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return {k: r.get(k) for k in ("scope", "account_id", "campaign_id", "campaign_name", "model", "models_used", "generated_at", "pdf_file",
+                                  "account", "rollup", "charts", "opportunity_sizing", "ads_analysis", "market_mapping", "email_copy")}
+
+
 async def compute_account(account_id: str) -> dict:
     a = sql_str(account_id)
-    (summary_rows, campaigns, recs, support, findings, keywords, terms, negatives, ads, auction, trend, result) = await asyncio.gather(
+    (summary_rows, campaigns, recs, support, findings, keywords, terms, negatives, ads, auction, trend, result, camp_emails) = await asyncio.gather(
         q(f"SELECT * FROM {GOLD}.qry_account_summary WHERE account_id = {a}"),
         q(f"SELECT * FROM {GOLD}.qry_explorer_base WHERE account_id = {a} ORDER BY revenue_opportunity DESC, spend DESC"),
         q(f"SELECT * FROM {GOLD}.qry_recommendations WHERE account_id = {a} ORDER BY card_number"),
@@ -158,19 +170,13 @@ async def compute_account(account_id: str) -> dict:
         q(f"SELECT * FROM {GOLD}.qry_auction_insights WHERE account_id = {a} ORDER BY competitor_impression_share_pct DESC"),
         q(f"SELECT month_number, MAX(month_label) AS month_label, SUM(spend) AS spend, SUM(impressions) AS impressions, "
           f"SUM(conversions) AS conversions FROM {GOLD}.qry_monthly_trend WHERE account_id = {a} GROUP BY month_number ORDER BY month_number"),
-        q(f"SELECT result_json, pdf_file, model, CAST(generated_at AS STRING) AS generated_at FROM {GOLD}.qry_pipeline_results WHERE account_id = {a}"))
-    email = None
-    if result and result[0].get("result_json"):
-        try:
-            r = _finite(json.loads(result[0]["result_json"]))
-            # The page needs the email and its evidence, not the pipeline's intermediate EDA tables.
-            email = {k: r.get(k) for k in ("account_id", "model", "models_used", "generated_at", "pdf_file", "account", "rollup", "charts",
-                                           "opportunity_sizing", "ads_analysis", "market_mapping", "email_copy")}
-        except (json.JSONDecodeError, TypeError):
-            email = None
+        q(f"SELECT result_json, pdf_file, model, CAST(generated_at AS STRING) AS generated_at FROM {GOLD}.qry_pipeline_results WHERE account_id = {a}"),
+        q(f"SELECT campaign_id FROM {GOLD}.qry_campaign_pipeline_results WHERE account_id = {a}"))
+    email = _email_of(result)
     return {"asOf": AS_OF, "account": summary_rows[0] if summary_rows else None, "campaigns": campaigns, "recommendations": recs,
             "marketSupport": support, "findings": findings, "keywords": keywords, "searchTerms": terms, "negatives": negatives,
-            "ads": ads, "auction": auction, "trend": trend, "email": email, "pdfAvailable": bool(OUTPUTS_PATH and result)}
+            "ads": ads, "auction": auction, "trend": trend, "email": email, "pdfAvailable": bool(OUTPUTS_PATH and result),
+            "campaignEmails": [r["campaign_id"] for r in camp_emails]}
 
 
 @router.get("/api/dashboard/account/{account_id}")
@@ -187,7 +193,7 @@ async def compute_campaign(campaign_id: str) -> dict:
         return {"campaign": None}
     camp = rows[0]
     a, name = sql_str(camp["account_id"]), sql_str(camp["campaign_name"])
-    keywords, terms, negatives, ads, trend, devices, account_rows = await asyncio.gather(
+    keywords, terms, negatives, ads, trend, devices, account_rows, result = await asyncio.gather(
         q(f"SELECT * FROM {GOLD}.qry_keyword_performance WHERE campaign_id = {c} ORDER BY spend DESC"),
         q(f"SELECT * FROM {GOLD}.qry_search_terms WHERE campaign_id = {c} ORDER BY impressions DESC"),
         q(f"SELECT * FROM {GOLD}.qry_negative_keyword_conflicts WHERE account_id = {a} AND blocked_campaign_name = {name} "
@@ -196,9 +202,11 @@ async def compute_campaign(campaign_id: str) -> dict:
         q(f"SELECT * FROM {GOLD}.qry_monthly_trend WHERE campaign_id = {c} ORDER BY month_number"),
         q(f"SELECT * FROM {GOLD}.qry_device_mix WHERE campaign_id = {c}"),
         q(f"SELECT account_id, account_name, vertical, country, currency, primary_constraint, revenue_opportunity, campaigns "
-          f"FROM {GOLD}.qry_account_summary WHERE account_id = {a}"))
+          f"FROM {GOLD}.qry_account_summary WHERE account_id = {a}"),
+        q(f"SELECT result_json FROM {GOLD}.qry_campaign_pipeline_results WHERE campaign_id = {c}"))
     return {"asOf": AS_OF, "campaign": camp, "account": account_rows[0] if account_rows else None, "keywords": keywords,
-            "searchTerms": terms, "negatives": negatives, "ads": ads, "trend": trend, "devices": devices}
+            "searchTerms": terms, "negatives": negatives, "ads": ads, "trend": trend, "devices": devices,
+            "email": _email_of(result), "pdfAvailable": bool(OUTPUTS_PATH and result)}
 
 
 @router.get("/api/dashboard/campaign/{campaign_id}")
@@ -208,21 +216,33 @@ async def campaign(campaign_id: str):
     return await send(f"campaign:{campaign_id}", lambda: compute_campaign(campaign_id))
 
 
+@router.get("/api/dashboard/pdf/campaign/{campaign_id}")
+async def campaign_pdf(campaign_id: str):
+    """A campaign's recommendation email as the pipeline rendered it."""
+    if not OUTPUTS_PATH or not _CAMPAIGN_ID.fullmatch(campaign_id) or campaign_id not in await _campaign_ids():
+        return JSONResponse({"error": "unknown campaign"}, status_code=404)
+    rows = await q(f"SELECT pdf_file FROM {GOLD}.qry_campaign_pipeline_results WHERE campaign_id = {sql_str(campaign_id)}")
+    return await _send_pdf(rows[0]["pdf_file"] if rows else None, campaign_id)
+
+
 @router.get("/api/dashboard/pdf/{account_id}")
 async def pdf(account_id: str):
     """The recommendation email as the pipeline rendered it (PDF in the pipeline_outputs volume)."""
     if not OUTPUTS_PATH or not _ID.fullmatch(account_id) or account_id not in await _account_ids():
         return JSONResponse({"error": "unknown account"}, status_code=404)
     rows = await q(f"SELECT pdf_file FROM {GOLD}.qry_pipeline_results WHERE account_id = {sql_str(account_id)}")
-    fname = rows[0]["pdf_file"] if rows else None
+    return await _send_pdf(rows[0]["pdf_file"] if rows else None, account_id)
+
+
+async def _send_pdf(fname: str | None, prefix: str):
     if not fname or not re.fullmatch(r"[\w.-]+\.pdf", fname):
-        return JSONResponse({"error": "no email PDF for this account"}, status_code=404)
+        return JSONResponse({"error": "no email PDF for this account or campaign"}, status_code=404)
     try:
         data = await dbx.download(f"/api/2.0/fs/files{OUTPUTS_PATH}/{fname}")
     except Exception as err:  # noqa: BLE001
         return JSONResponse({"error": f"the PDF could not be read: {err}"}, status_code=502)
     return Response(data, media_type="application/pdf",
-                    headers={"Content-Disposition": f'attachment; filename="{account_id}_{fname}"'})
+                    headers={"Content-Disposition": f'attachment; filename="{prefix}_{fname}"'})
 
 
 # --- the campaigns behind a figure ------------------------------------------------------------------
