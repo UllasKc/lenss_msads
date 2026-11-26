@@ -1,0 +1,42 @@
+# Only code goes in this repository.
+
+# Meeting transcripts and notes
+*.vtt
+description.txt
+lenss_adseller_outreach_synthetic_data/misc/
+
+# Data and generated outputs (regenerate with the scripts in lenss_adseller_outreach_synthetic_data/scripts)
+lenss_adseller_outreach_synthetic_data/input/
+lenss_adseller_outreach_synthetic_data/output/
+*.csv
+*.pdf
+*.xlsx
+*.xls
+*.pptx
+*.docx
+*.parquet
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# Databricks / deploy state
+.databricks/
+deploy/.state/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+node_modules/
