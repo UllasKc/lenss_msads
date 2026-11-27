@@ -113,7 +113,19 @@ async def compute_overview() -> dict:
         q(f"SELECT account_id, month_number, MAX(month_label) AS month_label, SUM(spend) AS spend, SUM(impressions) AS impressions, "
           f"SUM(conversions) AS conversions FROM {GOLD}.qry_monthly_trend GROUP BY account_id, month_number ORDER BY account_id, month_number"),
         q(f"SELECT * FROM {GOLD}.qry_rules"))
+    # The figures behind chapter 3's issues and chapter 4's steps (certified views, no AI).
+    kw, neg, terms, by_constraint = await asyncio.gather(
+        q(f"SELECT COUNT(*) AS keywords, SUM(high_quality_low_share_flag) AS high_quality_low_share, SUM(low_quality_flag) AS low_quality "
+          f"FROM {GOLD}.qry_keyword_performance"),
+        q(f"SELECT COUNT(*) AS conflicts, SUM(estimated_blocked_impressions) AS blocked_impressions, COUNT(DISTINCT account_id) AS accounts "
+          f"FROM {GOLD}.qry_negative_keyword_conflicts"),
+        q(f"SELECT SUM(zero_click_competitor_flag) AS zero_click_terms, SUM(CASE WHEN zero_click_competitor_flag = 1 THEN impressions ELSE 0 END) "
+          f"AS zero_click_impressions, SUM(impressions) AS term_impressions FROM {GOLD}.qry_search_terms"),
+        q(f"SELECT constraint_label, COUNT(*) AS campaigns, SUM(revenue_opportunity_eur) AS revenue_opportunity_eur "
+          f"FROM {GOLD}.qry_cc_priority_campaigns GROUP BY constraint_label"))
     return {"asOf": AS_OF, "portfolio": portfolio[0] if portfolio else None, "accounts": accounts, "campaigns": campaigns,
+            "issues": {"keywords": kw[0] if kw else {}, "negatives": neg[0] if neg else {}, "searchTerms": terms[0] if terms else {},
+                       "fixByConstraint": by_constraint},
             "recommendations": recommendations, "findings": findings, "whyNow": support, "shareLoss": share_loss,
             "campaignTypes": types, "priority": priority, "trend": trend, "rules": rules[0] if rules else {}}
 

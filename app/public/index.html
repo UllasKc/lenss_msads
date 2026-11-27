@@ -53,27 +53,30 @@
 
     <!-- ============ EXECUTIVE: the pilot portfolio ============ -->
     <div id="execView">
+      <!-- One story, top to bottom (as in LensS Collections): each chapter answers one question and leads to the
+           next. The first line of every chapter is its answer, written from the certified figures. -->
+      <span class="ch-anchor" id="ch1"></span>
       <div class="hero" id="homeHero">
         <div class="hero-main">
-          <div class="hero-eyebrow" id="heroEyebrow">Executive · the pilot portfolio</div>
+          <div class="hero-eyebrow">1 · Are the accounts getting the traffic they could?</div>
           <h1 class="hero-h" id="heroGreeting">Welcome back</h1>
-          <p class="hero-sub" id="heroSub">Loading the portfolio…</p>
+          <p class="hero-sub" id="heroSub">Loading the pilot portfolio…</p>
           <div class="hero-progress" id="heroProgress"></div>
           <div class="hero-actions">
             <button class="btn hero-cta" data-ask="Write a one-page executive brief on the pilot portfolio: how each account is performing, what limits it, the revenue opportunity and the first action for each." data-mode="agent">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/></svg>Ask LensS for a briefing
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/></svg>Ask LensS for a deep-dive
             </button>
-            <button class="btn ghost hero-ghost" id="toAccountManager">Open an account</button>
+            <button class="btn ghost hero-ghost" data-tab-jump="explorer">Drill into the data</button>
             <button class="btn ghost hero-ghost" id="kpiDictBtn">KPI definitions</button>
           </div>
         </div>
         <div class="hero-side">
+          <div class="hero-stats" id="heroStats"></div>
           <div class="hero-note" id="heroNote"></div>
         </div>
       </div>
 
-      <div class="am-kpis exec-tiles" id="execKpis"></div>
-
+      <!-- Executive summary: the five chapters in five plain lines. -->
       <section class="exec-sum" id="execSum" aria-labelledby="execSumTitle">
         <div class="es-head">
           <div><div class="es-eyebrow">Executive summary</div><h2 class="es-title" id="execSumTitle">The quarter in 30 seconds</h2></div>
@@ -82,19 +85,35 @@
         <ol class="es-list" id="execSumList"><li class="skel"></li><li class="skel"></li><li class="skel"></li></ol>
       </section>
 
+      <nav class="story-nav" aria-label="Command Center story">
+        <a href="#ch1">1 · Getting the traffic?</a><a href="#ch2">2 · The accounts</a><a href="#ch3">3 · What's holding them back</a><a href="#ch4">4 · What to fix first</a><a href="#ch5">5 · Why act now</a>
+      </nav>
+
       <section class="chapter" id="ch2">
-        <div class="ch-head"><span class="ch-n">1</span><div><div class="ch-q">How is each account doing, and what is at stake?</div><p class="ch-take" id="ch2Take"></p></div></div>
-        <div class="acct-grid" id="acctCards"></div>
+        <div class="ch-head"><span class="ch-n">2</span><div><div class="ch-q">How is each account doing?</div><p class="ch-take" id="ch2Take"></p></div>
+          <button class="sect-btn" id="kpiMoreBtn" aria-expanded="false">Show 4 more metrics</button></div>
+        <div class="exec-kpis" id="execKpis"></div>
+        <div class="exec-kpis secondary" id="execKpis2" hidden></div>
+        <div class="card panel" id="pnlAccountsSnap" style="margin-top:14px"></div>
       </section>
 
       <section class="chapter" id="ch3">
-        <div class="ch-head"><span class="ch-n">2</span><div><div class="ch-q">Why aren't they spending more?</div><p class="ch-take" id="ch3Take"></p></div></div>
-        <div class="card panel" id="pnlShareLoss"></div>
+        <div class="ch-head"><span class="ch-n">3</span><div><div class="ch-q">What is holding them back?</div><p class="ch-take" id="ch3Take"></p></div></div>
+        <div class="issue-grid" id="issues"></div>
       </section>
 
       <section class="chapter" id="ch4">
-        <div class="ch-head"><span class="ch-n">3</span><div><div class="ch-q">Which campaigns should we fix first?</div><p class="ch-take" id="ch4Take"></p></div></div>
-        <div class="card panel" id="pnlPriority"></div>
+        <div class="ch-head"><span class="ch-n">4</span><div><div class="ch-q">What should we fix first?</div><p class="ch-take" id="ch4Take"></p></div></div>
+        <div class="action-grid" id="actionCenter"></div>
+        <div class="card panel" id="pnlPriority" style="margin-top:14px"></div>
+      </section>
+
+      <section class="chapter" id="ch5">
+        <div class="ch-head"><span class="ch-n">5</span><div><div class="ch-q">Why should customers act now?</div><p class="ch-take" id="ch5Take"></p></div></div>
+        <div class="grid two">
+          <div class="card panel" id="pnlOpportunity"></div>
+          <div class="card panel" id="pnlMarket"></div>
+        </div>
       </section>
 
       <button class="card cc-explore" data-tab-jump="explorer">

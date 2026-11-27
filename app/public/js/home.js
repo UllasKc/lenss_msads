@@ -51,6 +51,8 @@ const ICONS = {
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
   back: '<path d="M15 18l-6-6 6-6"/>',
   layers: '<path d="M12 3 3 8l9 5 9-5z"/><path d="m3 13 9 5 9-5"/>',
+  slip: '<path d="M4 6l7 7 4-4 5 5"/><path d="M20 10v4h-4"/>',
+  users: '<circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.5"/><path d="M15 20a5 5 0 0 1 6-4.8"/>',
 };
 const icon = (name, cls = '') => `<svg class="ico ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 const askBtn = (q, mode = 'agent', label = 'Ask LensS') =>
@@ -116,124 +118,253 @@ document.getElementById('kpiDict').addEventListener('click', (e) => { if (e.targ
 const setTake = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
 
 // ================================================================= EXECUTIVE
-function renderHero(s) {
+// The LensS Collections story, for ad-seller outreach: one page, five chapters, each answering one question
+// and leading to the next. Every figure says how it is made where it is read ("X of Y", "A ÷ B"), the hero
+// note works the headline out with the real numbers, and every card opens the campaigns behind it.
+const listBtn = (list, label, value = '', title = '', sm = true) =>
+  `<button class="view-btn${sm ? ' sm' : ''}" data-list="${list}" data-value="${esc(value)}" data-title="${esc(title || label)}">${esc(label)}</button>`;
+const ofN = (a, b) => (num(a) === null ? '—' : `${compact(a)} of ${compact(b)}`);
+const constraintWords = { 'rank-constrained': 'loses auctions on rank', 'budget-constrained': 'runs out of budget', 'healthy-demand-surge': 'healthy, demand surge' };
+
+/** 1. Are the accounts getting the traffic they could? The verdict, the share of searches won, and the opportunity. */
+function renderHero(s, o = {}) {
   document.getElementById('heroGreeting').textContent = greeting();
-  document.getElementById('heroEyebrow').textContent = `Executive · ${s.report_period || ''} pilot portfolio${s.asOf ? ` · data as of ${s.asOf}` : ''}`;
-  document.getElementById('heroSub').innerHTML = `Our <b>${count(s.accounts)}</b> pilot accounts spent <b>${money(s.spend_eur)}</b> this quarter ` +
-    `(${signed(s.spend_qoq_change_pct, 0)} on the prior quarter) at <b>${roas(s.roas)}</b> ROAS, but showed up for only <b>${pc(s.impression_share_pct)}</b> of the searches they were eligible for. ` +
-    `Closing the gap to each vertical's benchmark is worth about <b>${money(s.revenue_opportunity_eur)}</b> of revenue this quarter.`;
+  document.getElementById('heroSub').innerHTML = `Our <b>${count(s.accounts)}</b> pilot accounts showed up for only <b>${pc(s.impression_share_pct)}</b> of the searches they were eligible for in ${esc(s.report_period || 'the quarter')}: ` +
+    `<b>${pc(s.lost_to_rank_pct)}</b> went to competitors with a better ad rank and <b>${pc(s.lost_to_budget_pct)}</b> was cut off by budget. ` +
+    `Winning each vertical's benchmark share is worth about <b>${money(s.revenue_opportunity_eur)}</b> more revenue.`;
   document.getElementById('heroProgress').innerHTML = `${stack(s.impression_share_pct, s.lost_to_budget_pct, s.lost_to_rank_pct)}
-    <div class="hp-legend"><span><b>${pc(s.impression_share_pct)}</b> won · <b>${pc(s.lost_to_budget_pct)}</b> lost to budget · <b>${pc(s.lost_to_rank_pct)}</b> lost to rank</span><span>${count(s.campaigns)} campaigns</span></div>`;
-  // The portfolio's tiles, the same set as an account's in the account manager view.
-  document.getElementById('execKpis').innerHTML = [
-    xkpi('Spend', money(s.spend_eur), `${signed(s.spend_qoq_change_pct, 0)} on the prior quarter`, 'cash'),
-    xkpi('Revenue · ROAS', money(s.revenue_eur), `${roas(s.roas)} · ${count(s.conversions)} conversions`, 'gap'),
-    xkpi('Impression share', pc(s.impression_share_pct), `${compact(s.impressions)} of ${compact(s.eligible_impressions)} eligible`, 'eye', '', 'x-bad'),
-    xkpi('Lost to rank · budget', `${pc(s.lost_to_rank_pct, 0)} · ${pc(s.lost_to_budget_pct, 0)}`, 'of eligible impressions', 'alert'),
-    xkpi('Revenue opportunity', money(s.revenue_opportunity_eur), `+${compact(s.additional_impressions)} impressions · +${compact(s.additional_clicks)} clicks`, 'target', '', 'x-good'),
-    xkpi('Recommendations', count(s.recommendations), `${count(s.high_priority_recommendations)} high priority · ${count(s.accounts)} emails`, 'mail'),
-  ].join('');
+    <div class="hp-legend"><span><b>${pc(s.impression_share_pct)}</b> won · <b>${pc(s.lost_to_budget_pct)}</b> lost to budget · <b>${pc(s.lost_to_rank_pct)}</b> lost to rank</span><span>${ofN(s.impressions, s.eligible_impressions)} eligible impressions</span></div>`;
+  document.getElementById('heroStats').innerHTML = [
+    ['Spend this quarter', money(s.spend_eur), `${money(s.spend_prior_period_eur)} last quarter · ${signed(s.spend_qoq_change_pct, 0)}`, 'cash'],
+    ['Return on ad spend', roas(s.roas), `${money(s.revenue_eur)} revenue ÷ ${money(s.spend_eur)} spend`, 'gap'],
+    ['Impression share won', pc(s.impression_share_pct), `${ofN(s.impressions, s.eligible_impressions)} eligible impressions`, 'eye'],
+    ['Revenue opportunity', money(s.revenue_opportunity_eur), `+${compact(s.additional_impressions)} impressions · +${compact(s.additional_clicks)} clicks at benchmark share`, 'target'],
+  ].map(([l, v, sub, ic]) => `<div class="hs"><div class="hs-ico">${icon(ic)}</div><div><div class="hs-l">${l}</div><div class="hs-v">${v}</div><div class="hs-s">${sub}</div></div></div>`).join('');
+  const accts = o.accounts || [];
   const when = (v) => { const d = v ? new Date(String(v).replace(' ', 'T') + 'Z') : null; return d && !isNaN(d) ? d.toLocaleString() : v; };
-  document.getElementById('heroNote').innerHTML = `<div>The opportunity is what each account would earn at its vertical's benchmark impression share, worked out from the campaign data (not by AI). Totals in EUR.</div>` +
-    (s.data_refreshed_at ? `<div class="hero-refresh">Data refreshed on ${esc(when(s.data_refreshed_at))}</div>` : '');
+  document.getElementById('heroNote').innerHTML = (accts.length
+    ? `<div><b>How the opportunity is worked out:</b> for each account, the extra impressions it would win at its vertical's benchmark share × its own click rate × conversion rate × average order value. ` +
+      `${accts.map(a => `${esc(a.vertical)} ${money(a.revenue_opportunity, a.currency)}`).join(' + ')} = ${money(s.revenue_opportunity_eur)}` +
+      `${accts.some(a => a.currency === 'GBP') ? ` (GBP × ${ruleVal('fx_gbp_to_eur', 1.17)} for the EUR total)` : ''}. Computed from the campaign data, not by AI; a sizing, not a forecast.</div>`
+    : '') + (s.data_refreshed_at ? `<div class="hero-refresh">Data refreshed on ${esc(when(s.data_refreshed_at))}</div>` : '');
 }
 
+/** The five chapters in five plain lines, plus a bottom line. Each line jumps to its chapter. */
 function renderExecSummary(s, o) {
   const accts = o.accounts || [];
   if (!accts.length) return;
   const rank = accts.filter(a => a.primary_constraint === 'rank-constrained').length;
-  const bottom = rank >= accts.length / 2
+  const budgetAcc = accts.find(a => a.primary_constraint === 'budget-constrained');
+  const top = accts[0];
+  const topCamp = (o.priority || [])[0];
+  const kw = (o.issues || {}).keywords || {};
+  document.getElementById('execSumBottom').innerHTML = `<span class="es-bl">Bottom line</span>${esc(rank >= accts.length / 2
     ? `${rank} of ${accts.length} accounts have budget but lose auctions on bid and quality: the conversation is about bids and ad quality, not more spend.`
-    : `Most accounts are capped by budget: the conversation is about raising budgets where the return is proven.`;
-  document.getElementById('execSumBottom').innerHTML = `<span class="es-bl">Bottom line</span>${esc(bottom)}`;
-  // Words on the left, the figures on the right (each figure once). Each row leads to its place on this page.
-  const rows = [['execKpis', 'The portfolio', `Spending more than last quarter, but losing most auctions on ad rank rather than budget.`, [
-    [money(s.revenue_opportunity_eur), 'opportunity', 'good'], [pc(s.impression_share_pct), 'share won', 'brand'], [pc(s.lost_to_rank_pct), 'lost to rank', 'bad']]]];
-  accts.forEach(a => {
-    const budget = a.primary_constraint === 'budget-constrained';
-    const reason = budget ? 'Capped by its daily budget before demand runs out' : a.primary_constraint === 'rank-constrained'
-      ? 'Has budget but loses auctions to competitors on bid and quality' : 'Healthy and riding a demand surge';
-    rows.push([`card-${a.account_id}`, `${a.vertical} · ${a.country}`, `${reason}. First fix: ${String(a.top_recommendation || '—').replace(/\.$/, '')}.`, [
-      [money(a.revenue_opportunity, a.currency), 'at stake', budget ? 'warn' : 'bad'], [pc(a.impression_share_pct), 'share won', 'brand'],
-      [pc(budget ? a.lost_to_budget_pct : a.lost_to_rank_pct), budget ? 'lost to budget' : 'lost to rank', budget ? 'warn' : 'bad']]]);
-  });
-  document.getElementById('execSumList').innerHTML = rows.map(([id, label, line, figs], i) => `
-    <li><a class="es-row" href="#${id}" data-jump="${esc(id)}">
+    : 'Most accounts run out of budget: the conversation is about raising budgets where the return is proven.')}`;
+  const rows = [
+    ['ch1', 'Where we stand', `${pc(s.impression_share_pct)} of eligible searches won; ${pc(s.lost_to_rank_pct)} lost to competitors on rank and ${pc(s.lost_to_budget_pct)} to budget.`,
+      money(s.revenue_opportunity_eur), 'revenue opportunity', 'good'],
+    ['ch2', 'The accounts', `${money(s.spend_eur)} spent (${signed(s.spend_qoq_change_pct, 0)} on last quarter) at ${roas(s.roas)} ROAS across ${count(s.accounts)} accounts and ${count(s.campaigns)} campaigns; ${top.vertical} has the most at stake.`,
+      money(top.revenue_opportunity, top.currency), `at stake in ${top.vertical}`, 'bad'],
+    ['ch3', 'What is holding them back', `${rank} of ${accts.length} accounts lose auctions on bid and quality${budgetAcc ? `; ${budgetAcc.vertical} runs out of budget` : ''}. ${count(kw.high_quality_low_share)} strong keywords sit below ${ruleVal('low_keyword_share_pct', 20)}% share.`,
+      count(s.rank_limited_campaigns), 'rank-limited campaigns', 'bad'],
+    ['ch4', 'What to fix first', `${count((o.priority || []).length)} campaigns carry the opportunity${topCamp ? `, led by ${topCamp.campaign_name} (${topCamp.account_id})` : ''}.`,
+      topCamp ? money(topCamp.revenue_opportunity, topCamp.currency) : '—', 'top campaign', 'warn'],
+    ['ch5', 'Why act now', `${count((o.whyNow || []).length)} market facts, each set against the account's own number, back the ${count(s.accounts)} emails.`,
+      count(s.recommendations), 'recommendations ready', 'good'],
+  ];
+  document.getElementById('execSumList').innerHTML = rows.map(([id, label, line, fig, figLabel, tone], i) => `
+    <li><a class="es-row" href="#${id}">
       <span class="es-n">${i + 1}</span>
       <span class="es-text"><span class="es-label">${esc(label)}</span><span class="es-line">${esc(line)}</span></span>
-      <span class="es-figs">${figs.map(([v, l, tone]) => `<span class="es-fig es-${tone}"><b>${v}</b><small>${esc(l)}</small></span>`).join('')}</span></a></li>`).join('');
+      <span class="es-fig es-${tone}"><b>${fig}</b><small>${esc(figLabel)}</small></span></a></li>`).join('');
 }
-// A summary row scrolls to its place on this page and briefly highlights it.
-document.getElementById('execSumList').addEventListener('click', (e) => {
-  const a = e.target.closest('[data-jump]');
-  const el = a && document.getElementById(a.dataset.jump);
-  if (!el) return;
-  e.preventDefault();
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
-});
 
-function renderAccountCards(o) {
+/** 2. How is each account doing? The portfolio's vital signs, then each account. */
+function renderBookHealth(s, o) {
   const accts = o.accounts || [];
-  const why = {};
-  (o.whyNow || []).forEach(f => { (why[f.account_id] ||= []).push(f); });
-  const top = accts[0];
-  setTake('ch2Take', top ? `<b>${esc(top.vertical)}</b> (${esc(top.country)}) has the most at stake: <b>${money(top.revenue_opportunity, top.currency)}</b> this quarter. ` +
-    `Each card shows what limits the account, its first fix and the market signal its email leads with.` : '');
-  document.getElementById('acctCards').innerHTML = accts.map(a => {
-    const f = (why[a.account_id] || [])[0];
-    const eur = a.currency !== 'EUR' ? `<span>≈ ${money(a.revenue_opportunity_eur)}</span>` : '';
-    return `<div class="acard" id="card-${esc(a.account_id)}" style="--acc:${ACCENT[a.vertical] || '#0B6E99'}">
-      <div class="acard-top"><div><div class="acard-v">${esc(a.vertical)} · ${esc(a.country)}</div><div class="acard-id">${esc(a.account_id)} · ${count(a.campaigns)} campaigns</div></div>${consChip(a.primary_constraint)}</div>
-      <div class="acard-opp"><b>${money(a.revenue_opportunity, a.currency)}</b><span>revenue opportunity this quarter</span>${eur}</div>
-      <div>${stack(a.impression_share_pct, a.lost_to_budget_pct, a.lost_to_rank_pct)}</div>
-      <div class="acard-row">
-        <div><small>Spend · ROAS</small><b>${money(a.spend, a.currency)}</b><small>${roas(a.roas)} · ${signed(a.spend_qoq_change_pct, 0)}</small></div>
-        <div><small>Impression share</small><b>${pc(a.impression_share_pct)}</b><small>benchmark ${pc(a.benchmark_impression_share_pct, 0)}</small></div>
-        <div><small>Lost to ${a.primary_constraint === 'budget-constrained' ? 'budget' : 'rank'}</small><b>${pc(a.primary_constraint === 'budget-constrained' ? a.lost_to_budget_pct : a.lost_to_rank_pct)}</b><small>of eligible</small></div>
-      </div>
-      <div class="acard-fix"><b>First fix:</b> ${esc(a.top_recommendation || '—')} <span class="muted">· ${count(a.recommendation_count)} recommendations, ${count(a.high_priority_recommendations)} high priority</span></div>
-      ${f ? `<div class="acard-why"><b>Why now:</b> ${esc(f.account_vs_market)} <span class="muted">(${esc(f.vendor)})</span></div>` : ''}
-      <div class="acard-actions"><button class="btn" data-open-account="${esc(a.account_id)}">${icon('mail', 'ico-sm')} Open account &amp; email</button>
-        <button class="view-btn" data-list="account" data-value="${esc(a.account_id)}" data-title="${esc(a.vertical)} campaigns">Campaigns</button>
-        ${askBtn(`Why is the ${a.vertical} account in ${a.country} (${a.account_id}) ${a.primary_constraint}, and what should we tell the customer?`)}</div>
+  const budgetAcc = accts.find(a => a.primary_constraint === 'budget-constrained');
+  const rankAcc = accts.filter(a => a.primary_constraint === 'rank-constrained');
+  setTake('ch2Take', `<b>${money(s.spend_eur)}</b> spent across <b>${count(s.accounts)}</b> accounts and <b>${count(s.campaigns)}</b> campaigns, ${signed(s.spend_qoq_change_pct, 0)} on last quarter, at <b>${roas(s.roas)}</b> ROAS. ` +
+    `${rankAcc.map(a => a.vertical).join(' and ')} ${rankAcc.length === 1 ? 'has' : 'have'} budget but lose${rankAcc.length === 1 ? 's' : ''} auctions on rank` +
+    `${budgetAcc ? `; ${esc(budgetAcc.vertical)} runs out of budget` : ''}: the same spend problem has a different fix in each account.`);
+  const card = (ic, label, value, sub, why, t, view = '') => `
+    <div class="xkpi${t ? ' x-' + t : ''}" title="${esc(why)}">
+      <div class="xkpi-top">${icon(ic, 'ico-sm')}<span>${label}</span></div>
+      <div class="xkpi-v">${value}</div>
+      <div class="xkpi-s">${sub}</div>
+      <div class="xkpi-why">${esc(why)}</div>${view}
     </div>`;
-  }).join('');
-}
-
-function renderShareLoss(s, o) {
-  const by = {};
-  (o.shareLoss || []).forEach(r => { (by[r.account_id] ||= {})[r.reason] = r.share_pct; by[r.account_id].name = `${r.vertical}`; });
-  setTake('ch3Take', `<b>${pc(s.lost_to_rank_pct)}</b> of the portfolio's eligible impressions go to competitors on ad rank and <b>${pc(s.lost_to_budget_pct)}</b> are cut off by budget. ` +
-    `${count(s.rank_limited_campaigns)} campaigns are rank-limited and ${count(s.budget_limited_campaigns)} budget-limited, so the fix depends on the account.`);
-  panel('pnlShareLoss', 'Where each account\'s impression share goes', 'Won, lost to budget and lost to rank, weighted by eligible impressions.',
+  document.getElementById('execKpis').innerHTML = [
+    card('cash', 'Spend', money(s.spend_eur), `${money(s.spend_prior_period_eur)} last quarter (${signed(s.spend_qoq_change_pct, 0)})`, 'What the accounts bought this quarter'),
+    card('gap', 'Return on ad spend', roas(s.roas), `${money(s.revenue_eur)} revenue ÷ ${money(s.spend_eur)} spend`, 'What each euro of spend earned'),
+    card('eye', 'Impression share', pc(s.impression_share_pct), `${ofN(s.impressions, s.eligible_impressions)} eligible impressions won`, 'How much of the demand they show up for', 'bad', listBtn('all', 'View campaigns', '', 'All campaigns')),
+    card('alert', 'Lost to rank', pc(s.lost_to_rank_pct), `of eligible impressions · ${count(s.rank_limited_campaigns)} campaigns lose ≥ ${ruleVal('rank_limited_lost_pct', 25)}% to rank`, 'Outbid or out-qualified by competitors', 'bad', listBtn('rank_limited', 'View campaigns', '', 'Rank-limited campaigns')),
+    card('pulse', 'Lost to budget', pc(s.lost_to_budget_pct), `of eligible impressions · ${count(s.budget_limited_campaigns)} campaigns lose ≥ ${ruleVal('budget_limited_lost_pct', 10)}% to budget`, 'The daily budget ran out', 'warn', listBtn('budget_limited', 'View campaigns', '', 'Budget-limited campaigns')),
+  ].join('');
+  document.getElementById('execKpis2').innerHTML = [
+    card('click', 'Clicks', compact(s.clicks), `from ${compact(s.impressions)} impressions`, 'People who clicked an ad'),
+    card('check', 'Conversions', count(s.conversions), `from ${compact(s.clicks)} clicks`, 'Sales and leads the ads brought in'),
+    card('cash', 'Daily budget', money(s.daily_budget_eur), `set across ${count(s.campaigns)} campaigns`, 'What the accounts allow per day'),
+    card('mail', 'Recommendations', count(s.recommendations), `${count(s.high_priority_recommendations)} high priority, in ${count(s.accounts)} emails`, 'Ready to send to the customers'),
+  ].join('');
+  // Each account: where its impression share goes, what it earns and what is at stake.
+  panel('pnlAccountsSnap', 'Account snapshot', 'Share won, lost to budget and lost to rank, weighted by eligible impressions. Open an account for its campaigns and its email.',
     { q: 'For each account, how much impression share is won, lost to budget and lost to rank, and what does that mean for the recommendation?', mode: 'chat' },
-    (o.accounts || []).map(a => { const r = by[a.account_id] || {};
-      return `<div class="sl-row"><div class="sl-top"><span><b>${esc(a.vertical)}</b> <span class="muted">${esc(a.account_id)}</span></span><span>${pc(r.Won)} won</span></div>${stack(r.Won, r['Lost to budget'], r['Lost to rank'])}</div>`; }).join('') + stackLegend);
+    `<div class="table-scroll flat"><table class="mini risk-table"><thead><tr><th>Account</th><th>What limits it</th><th>Where its eligible impressions go</th><th>Spend · ROAS</th><th>Share won (benchmark)</th><th>Opportunity</th><th></th></tr></thead><tbody>
+    ${accts.map(a => `<tr><td><b>${esc(a.vertical)} · ${esc(a.country)}</b><div class="muted mono">${esc(a.account_id)} · ${count(a.campaigns)} campaigns</div></td>
+      <td>${consChip(a.primary_constraint)}</td>
+      <td style="min-width:180px">${stack(a.impression_share_pct, a.lost_to_budget_pct, a.lost_to_rank_pct)}<div class="muted" style="font-size:11.5px;margin-top:4px">${pc(a.impression_share_pct, 0)} won · ${pc(a.lost_to_budget_pct, 0)} budget · ${pc(a.lost_to_rank_pct, 0)} rank</div></td>
+      <td>${money(a.spend, a.currency)} · ${roas(a.roas)}</td><td>${pc(a.impression_share_pct)} <span class="muted">(${pc(a.benchmark_impression_share_pct, 0)})</span></td>
+      <td><b>${money(a.revenue_opportunity, a.currency)}</b></td>
+      <td class="nowrap">${listBtn('account', 'Campaigns', a.account_id, `${a.vertical} campaigns`)} <button class="view-btn sm" data-open-account="${esc(a.account_id)}">Open account</button></td></tr>`).join('')}
+    </tbody></table></div>${stackLegend}`);
 }
 
+/** 3. What is holding them back? The issues, ranked by how much traffic or money they cost. */
+function renderIssues(s, o) {
+  const iss = o.issues || {};
+  const kw = iss.keywords || {}, neg = iss.negatives || {}, st = iss.searchTerms || {};
+  const accts = o.accounts || [];
+  const rankAccts = accts.filter(a => a.primary_constraint === 'rank-constrained');
+  const budgetAcc = accts.find(a => a.primary_constraint === 'budget-constrained');
+  setTake('ch3Take', `<b>Ad rank, not budget, is the main problem:</b> ${pc(s.lost_to_rank_pct)} of eligible impressions go to competitors with a better ad rank, against ${pc(s.lost_to_budget_pct)} cut off by budget. ` +
+    `Under that: <b>${count(kw.high_quality_low_share)}</b> strong keywords stuck at low share, <b>${count(neg.conflicts)}</b> negative keywords blocking the accounts' own, and competitor-brand searches nobody clicks.`);
+  const zcShare = num(st.term_impressions) ? (100 * num(st.zero_click_impressions)) / num(st.term_impressions) : null;
+  const issues = [
+    { sev: 'Critical', ic: 'alert', view: listBtn('rank_limited', `View ${count(s.rank_limited_campaigns)} rank-limited campaigns`, '', 'Rank-limited campaigns', false),
+      title: 'The accounts lose auctions on ad rank', metric: pc(s.lost_to_rank_pct),
+      body: `Of ${compact(s.eligible_impressions)} eligible impressions, ${compact(s.missed_impressions)} were missed, most to competitors with a higher ad rank (bid × quality). ` +
+        `${rankAccts.map(a => `${a.vertical} loses ${pc(a.lost_to_rank_pct, 0)} of its eligible impressions to rank`).join(' and ')}; ${count(s.rank_limited_campaigns)} campaigns lose ${ruleVal('rank_limited_lost_pct', 25)}% or more.`,
+      driver: 'Bids below competitors on the best keywords, and below-average expected click rate.',
+      q: 'Why are the accounts losing so much impression share to ad rank, and what should change?' },
+    budgetAcc && { sev: 'High', ic: 'pulse', view: listBtn('account', `View ${budgetAcc.vertical} campaigns`, budgetAcc.account_id, `${budgetAcc.vertical} campaigns`, false),
+      title: `${budgetAcc.vertical} runs out of budget`, metric: pc(budgetAcc.lost_to_budget_pct),
+      body: `${budgetAcc.vertical} (${budgetAcc.account_id}) loses ${pc(budgetAcc.lost_to_budget_pct)} of its eligible impressions because its daily budget (${money(budgetAcc.daily_budget, budgetAcc.currency)}) runs out; ` +
+        `its campaigns use ${pc(budgetAcc.budget_utilization_pct, 0)} of their budget and earn ${roas(budgetAcc.roas)} ROAS.`,
+      driver: 'Daily budget caps set below the demand the campaigns could win.',
+      q: `Why is the ${budgetAcc.vertical} account losing impression share to budget, and how much more budget would it need?` },
+    { sev: 'High', ic: 'gap', view: `<button class="view-btn" data-tab-jump="explorer">See the keywords in Explorer</button>`,
+      title: 'Strong keywords stuck at low share', metric: `${count(kw.high_quality_low_share)} keywords`,
+      body: `${ofN(kw.high_quality_low_share, kw.keywords)} keywords analysed have a quality score of ${ruleVal('high_quality_score', 8)} or more but under ${ruleVal('low_keyword_share_pct', 20)}% impression share: a bid problem, not a quality one. ` +
+        `${count(kw.low_quality)} more score ${ruleVal('low_quality_score', 5)} or less and cost more per conversion.`,
+      driver: 'Manual or capped bids on the keywords that would convert best.',
+      q: 'Which keywords have high quality scores but low impression share, and which low-quality keywords waste spend?' },
+    { sev: 'Medium', ic: 'slip', view: `<button class="view-btn" data-tab-jump="explorer">See them in Explorer</button>`,
+      title: "The accounts' own negatives block their keywords", metric: `${compact(neg.blocked_impressions)} impressions`,
+      body: `${count(neg.conflicts)} negative keywords in ${count(neg.accounts)} accounts block the accounts' own active keywords: an estimated ${compact(neg.blocked_impressions)} impressions this quarter.`,
+      driver: 'Broad negatives (such as "free" or "jobs") added without checking the keyword list.',
+      q: "Which negative keywords are blocking the accounts' own keywords, and how many impressions do they block?" },
+    { sev: 'Medium', ic: 'users', view: `<button class="view-btn" data-tab-jump="explorer">See the search terms</button>`,
+      title: 'Competitor-brand searches nobody clicks', metric: `${compact(st.zero_click_impressions)} impressions`,
+      body: `${count(st.zero_click_terms)} competitor-brand search terms drew ${compact(st.zero_click_impressions)} impressions with no clicks` +
+        `${zcShare !== null ? ` (${pc(zcShare, 0)} of the ${compact(st.term_impressions)} search-term impressions analysed)` : ''}.`,
+      driver: 'Broad match catching competitor names.',
+      q: 'Which competitor-brand search terms show our ads but get no clicks, and what should we do about them?' },
+  ].filter(Boolean);
+  document.getElementById('issues').innerHTML = issues.map((c, i) => `
+    <div class="prio issue sev-${c.sev.toLowerCase()}">
+      <div class="prio-top"><span class="prio-rank">${i + 1}</span><span class="sev-tag">${c.sev}</span><span class="prio-metric">${c.metric}</span></div>
+      <div class="prio-title">${icon(c.ic, 'ico-sm')} ${esc(c.title)}</div>
+      <div class="prio-body">${esc(c.body)}</div>
+      <div class="issue-driver"><b>Likely driver:</b> ${esc(c.driver)}</div>
+      <div class="card-btns">${c.view}${askBtn(c.q, 'agent', 'Ask LensS why')}</div>
+    </div>`).join('');
+}
+
+/** 4. What should we fix first? The steps, most valuable first; together they are the plan. */
+function renderActionCenter(s, o) {
+  const fix = {};
+  ((o.issues || {}).fixByConstraint || []).forEach(r => { fix[r.constraint_label] = r; });
+  const rk = fix['Rank-limited'] || {}, bd = fix['Budget-limited'] || {};
+  const neg = (o.issues || {}).negatives || {};
+  setTake('ch4Take', `First the <b>${count(rk.campaigns)}</b> rank-limited campaigns that carry the most opportunity (${money(rk.revenue_opportunity_eur)}), ` +
+    `then the <b>${count(bd.campaigns)}</b> budget-limited ones (${money(bd.revenue_opportunity_eur)}), clean up <b>${count(neg.conflicts)}</b> negative-keyword conflicts, and send the <b>${count(s.accounts)}</b> emails.`);
+  const cards = [
+    { ic: 'alert', when: 'Now', list: ['rank_limited', 'Rank-limited campaigns'], t: 'Raise bids where the accounts lose on rank', v: money(rk.revenue_opportunity_eur), unit: 'opportunity',
+      d: `${count(rk.campaigns)} material campaigns lose ${ruleVal('rank_limited_lost_pct', 25)}%+ of their impression share to rank. Raise bids, or move to automated bidding, on the high-quality keywords first.`,
+      q: 'Which rank-limited campaigns should raise bids first, and by how much?', tone: 'bad' },
+    { ic: 'pulse', when: 'This week', list: ['budget_limited', 'Budget-limited campaigns'], t: 'Raise budgets where they run out', v: money(bd.revenue_opportunity_eur), unit: 'opportunity',
+      d: `${count(bd.campaigns)} material campaigns lose ${ruleVal('budget_limited_lost_pct', 10)}%+ to budget. Raise the daily budget where ROAS is already proven.`,
+      q: 'Which budget-limited campaigns should get more budget, and what return do they earn today?', tone: 'warn' },
+    { ic: 'slip', when: 'This week', jump: true, t: 'Clean up negative keywords', v: compact(neg.blocked_impressions), unit: 'impressions blocked',
+      d: `${count(neg.conflicts)} negative keywords block the accounts' own keywords. Remove or narrow them; it costs nothing and wins impressions back at once.`,
+      q: "Which negative keywords are blocking the accounts' own keywords, and how many impressions do they block?", tone: 'brand' },
+    { ic: 'mail', when: 'This week', email: true, t: 'Send the recommendation emails', v: count(s.accounts), unit: 'emails ready',
+      d: `${count(s.recommendations)} recommendations (${count(s.high_priority_recommendations)} high priority), each backed by the account's own data and market research. Review and download them in the account manager view.`,
+      q: 'Which recommendations should the account team lead with in each email, and what market evidence backs them?', tone: 'good' },
+  ];
+  document.getElementById('actionCenter').innerHTML = cards.map((c, i) => `
+    <div class="act-card t-${c.tone}">
+      <div class="act-step"><span class="prio-rank">${i + 1}</span><span class="act-when">${c.when}</span></div>
+      <div class="act-top">${icon(c.ic, 'ico-sm')}<span>${esc(c.t)}</span></div>
+      <div class="act-v">${c.v} <small>${esc(c.unit)}</small></div>
+      <div class="act-d">${esc(c.d)}</div>
+      <div class="card-btns">${c.list ? listBtn(c.list[0], 'View campaigns', '', c.list[1], false) : c.jump ? '<button class="view-btn" data-tab-jump="explorer">Open Explorer</button>'
+        : '<button class="view-btn" id="toAccountManager">Open the emails</button>'}${askBtn(c.q, 'agent')}</div>
+    </div>`).join('');
+  document.getElementById('toAccountManager')?.addEventListener('click', () => setPersona('am'));
+}
+
+/** 4. (continued) The campaigns behind the opportunity, most at stake first. */
 function renderPriority(o) {
   const rows = o.priority || [];
-  const top = rows.slice(0, 5);
-  setTake('ch4Take', `Start with these. The top three: ${rows.slice(0, 3).map(r => `<b>${esc(r.campaign_name)}</b> (${esc(r.account_id)})`).join(', ')}.`);
-  panel('pnlPriority', 'Campaigns to fix first', 'The biggest share of the revenue opportunity. Click a campaign to open it.',
+  const top = rows.slice(0, 8);
+  panel('pnlPriority', 'The campaigns to fix first', `${count(rows.length)} campaigns carry the opportunity (material to their account, or flagged by the analysis). The 8 with the most at stake are shown. ${listBtn('material', `View all ${count(rows.length)}`, '', 'Campaigns to fix')}`,
     { q: 'Which campaigns have the largest revenue opportunity and what is the recommended action for each?', mode: 'chat' },
-    `<div class="table-scroll"><table class="nice"><thead><tr><th>Campaign</th><th>Account</th><th>What limits it</th><th>Opportunity</th><th>Recommended action</th></tr></thead><tbody>
-    ${top.map(r => `<tr class="click" data-open-campaign="${esc(r.campaign_id)}"><td><b>${esc(r.campaign_name)}</b></td><td class="mono">${esc(r.account_id)}</td>
-      <td>${consChip(r.constraint_label)}</td><td><b>${money(r.revenue_opportunity, r.currency)}</b></td><td>${esc(r.finding_action || '—')}</td></tr>`).join('')}</tbody></table></div>
-    ${rows.length > top.length ? `<div class="panel-note"><button class="view-btn" data-list="material" data-title="Campaigns to fix">See all ${rows.length} campaigns</button></div>` : ''}`);
+    `<div class="table-scroll flat"><table class="nice"><thead><tr><th>Campaign</th><th>Account</th><th>What limits it</th><th>Share won</th><th>Lost to rank · budget</th><th>Opportunity</th><th>Recommended action</th></tr></thead><tbody>
+    ${top.map(r => `<tr class="click" data-open-campaign="${esc(r.campaign_id)}"><td><b>${esc(r.campaign_name)}</b><div class="muted">${esc(r.campaign_type)}</div></td><td class="mono">${esc(r.account_id)}</td>
+      <td>${consChip(r.constraint_label)}</td><td>${pc(r.impression_share_pct)}</td><td>${pc(r.lost_to_rank_pct, 0)} · ${pc(r.lost_to_budget_pct, 0)}</td>
+      <td><b>${money(r.revenue_opportunity, r.currency)}</b></td><td>${esc(r.finding_action || '—')}</td></tr>`).join('')}</tbody></table></div>`);
 }
 
+/** 5. Why should customers act now? What is at stake per account, and the market evidence each email leads with. */
+function renderWhyNow(s, o) {
+  const accts = o.accounts || [];
+  const facts = o.whyNow || [];
+  setTake('ch5Take', `Each email pairs the account's own number with independent market research: <b>${count(facts.length)}</b> facts from four research reports make the "why now" case, ` +
+    `and every recommendation carries its own market check. Together the three accounts could earn <b>${money(s.revenue_opportunity_eur)}</b> more this quarter.`);
+  const max = Math.max(...accts.map(a => num(a.revenue_opportunity_eur) || 0), 1);
+  panel('pnlOpportunity', 'What is at stake, by account', 'Revenue opportunity this quarter (EUR), and what limits each account.',
+    { q: 'Where is the biggest revenue opportunity across the three accounts, and what is the first fix for each?', mode: 'agent' },
+    accts.map(a => bar(`${esc(a.vertical)} · ${esc(a.country)}`, a.revenue_opportunity_eur, max, money(a.revenue_opportunity, a.currency),
+      a.primary_constraint === 'budget-constrained' ? 'warn' : 'good',
+      `${esc(constraintWords[a.primary_constraint] || a.primary_constraint)} · first fix: ${esc(a.top_recommendation || '—')} <button class="view-btn sm" data-open-account="${esc(a.account_id)}">Open account &amp; email</button>`)).join(''));
+  const by = {};
+  facts.forEach(f => { (by[f.account_id] ||= []).push(f); });
+  panel('pnlMarket', 'Why now: the market evidence', 'The facts each email leads with, stated against the account\'s own number. Synthetic research for the pilot.',
+    { q: 'Why should each account act now? Summarise the market evidence matched to each account against its own numbers.', mode: 'agent' },
+    accts.map(a => `<div class="rec-lab">${esc(a.vertical)} · ${esc(a.country)}</div>${(by[a.account_id] || []).slice(0, 2).map(f =>
+      `<div class="mkt-fact"><div class="mf-v">${esc(f.vendor)}</div><div class="mf-a">${esc(f.account_vs_market)}</div></div>`).join('') || '<div class="muted">No market facts matched.</div>'}`).join(''));
+}
+
+document.getElementById('kpiMoreBtn').addEventListener('click', (e) => {
+  const sec = document.getElementById('execKpis2');
+  sec.hidden = !sec.hidden;
+  e.currentTarget.setAttribute('aria-expanded', String(!sec.hidden));
+  e.currentTarget.textContent = sec.hidden ? 'Show 4 more metrics' : 'Show fewer metrics';
+});
+
 async function loadExec() {
-  summaryReady.then(renderHero).catch(err => {
+  const run = fn => { try { fn(); } catch (err) { console.error('Command Center panel failed', err); } };
+  summaryReady.then(s => run(() => renderHero(s))).catch(err => {
     console.error(err); document.getElementById('heroSub').textContent = 'Some figures could not be loaded. Please refresh the page.'; });
-  ['pnlShareLoss', 'pnlPriority'].forEach(id => { const el = document.getElementById(id); if (el && !el.innerHTML.trim()) el.innerHTML = skel; });
+  ['pnlAccountsSnap', 'pnlPriority', 'pnlOpportunity', 'pnlMarket'].forEach(id => { const el = document.getElementById(id); if (el && !el.innerHTML.trim()) el.innerHTML = skel; });
   const [s, o] = await Promise.all([summaryReady, overviewReady]);
-  renderExecSummary(s, o);
-  renderAccountCards(o);
-  renderShareLoss(s, o);
-  renderPriority(o);
+  for (const fn of [() => renderHero(s, o), () => renderExecSummary(s, o), () => renderBookHealth(s, o), () => renderIssues(s, o),
+    () => renderActionCenter(s, o), () => renderPriority(o), () => renderWhyNow(s, o)]) run(fn);
   fillAccountPicker();
+}
+
+// The story bar follows the reader: the chapter in view is highlighted.
+if (window.IntersectionObserver) {
+  const links = [...document.querySelectorAll('.story-nav a')];
+  const io = new IntersectionObserver(entries => entries.forEach(e => {
+    if (!e.isIntersecting) return;
+    const id = e.target.id === 'homeHero' ? 'ch1' : e.target.id;
+    links.forEach(l => l.classList.toggle('on', l.getAttribute('href') === '#' + id));
+  }), { rootMargin: '-40% 0px -55% 0px' });
+  ['homeHero', 'ch2', 'ch3', 'ch4', 'ch5'].forEach(id => { const el = document.getElementById(id); if (el) io.observe(el); });
 }
 
 // ================================================================= ACCOUNT MANAGER
@@ -606,7 +737,6 @@ function setPersona(p) {
   window.scrollTo({ top: 0 });
 }
 document.getElementById('personaSel').addEventListener('change', (e) => setPersona(e.target.value));
-document.getElementById('toAccountManager').addEventListener('click', () => setPersona('am'));
 const personaPick = document.getElementById('personaSel');
 personaPick.hidden = !document.querySelector('.tabs button[data-tab="home"].on');
 document.querySelector('.tabs').addEventListener('click', (e) => {

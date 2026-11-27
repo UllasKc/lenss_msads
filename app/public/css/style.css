@@ -1620,14 +1620,3 @@ tr.click:hover td{background:#F1F7FB}
 .gen-spin{flex:none;width:18px;height:18px;margin-top:2px;border-radius:50%;border:3px solid #BFDCE8;border-top-color:var(--brand-2);animation:genspin 1s linear infinite}
 @keyframes genspin{to{transform:rotate(360deg)}}
 
-/* Executive: the portfolio tiles under the hero; the summary's figures on the right; a row's target highlighted */
-.exec-tiles{margin:16px 0 4px;scroll-margin-top:calc(var(--nav-h, 64px) + 20px)}
-.es-figs{display:flex;gap:22px;align-items:flex-start;flex:none}
-.es-figs .es-fig{min-width:72px}
-@media(max-width:760px){.es-figs{gap:12px}.es-figs .es-fig:not(:first-child){display:none}}
-.acard{scroll-margin-top:calc(var(--nav-h, 64px) + 20px)}
-.flash{animation:flash 1.6s ease-out}
-@keyframes flash{0%{box-shadow:0 0 0 4px rgba(37,226,204,.9)}100%{box-shadow:var(--shadow)}}
-.es-row{grid-template-columns:30px minmax(0,1fr) auto}
-#homeHero{grid-template-columns:minmax(0,1fr)}
-#homeHero .hero-side{max-width:760px}
