@@ -16,7 +16,8 @@ import time
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
-from .. import dbx
+from .. import dbx, emails
+from .common import current_user_email
 from ..answer_cache import current_versions
 from ..settings import AS_OF, GOLD, OUTPUTS_PATH
 from ..sql import run_sql
@@ -143,6 +144,14 @@ async def _campaign_ids() -> list[str]:
     return [r["campaign_id"] for r in value]
 
 
+_EMAIL_KEYS = ("scope", "account_id", "campaign_id", "campaign_name", "model", "models_used", "generated_at", "pdf_file",
+               "account", "rollup", "charts", "opportunity_sizing", "ads_analysis", "market_mapping", "email_copy")
+
+
+def _pick(r: dict) -> dict:
+    return {k: r.get(k) for k in _EMAIL_KEYS}
+
+
 def _email_of(result: list[dict]) -> dict | None:
     """The email and its evidence from a pipeline result row (not the pipeline's intermediate EDA tables)."""
     if not result or not result[0].get("result_json"):
@@ -151,8 +160,7 @@ def _email_of(result: list[dict]) -> dict | None:
         r = _finite(json.loads(result[0]["result_json"]))
     except (json.JSONDecodeError, TypeError):
         return None
-    return {k: r.get(k) for k in ("scope", "account_id", "campaign_id", "campaign_name", "model", "models_used", "generated_at", "pdf_file",
-                                  "account", "rollup", "charts", "opportunity_sizing", "ads_analysis", "market_mapping", "email_copy")}
+    return _pick(r)
 
 
 async def compute_account(account_id: str) -> dict:
@@ -183,7 +191,21 @@ async def compute_account(account_id: str) -> dict:
 async def account(account_id: str):
     if not _ID.fullmatch(account_id) or account_id not in await _account_ids():
         return JSONResponse({"error": "unknown account"}, status_code=404)
-    return await send(f"account:{account_id}", lambda: compute_account(account_id))
+    try:
+        d, hit = await cached(f"account:{account_id}", lambda: compute_account(account_id))
+    except Exception as err:  # noqa: BLE001
+        return JSONResponse({"error": str(err)}, status_code=500)
+    d = dict(d)
+    # The newest stored email versions (Lakebase): generated from the app after the data was loaded.
+    try:
+        stored = await emails.latest_done("account", account_id)
+        if stored:
+            d["email"] = _pick(stored["result"])
+            d["emailMeta"] = {k: stored[k] for k in ("by", "at", "source")}
+        d["campaignEmails"] = sorted(set(d.get("campaignEmails") or []) | set(await emails.targets_with_email("campaign", account_id)))
+    except Exception as err:  # noqa: BLE001 -- Lakebase down: the loaded data still shows
+        print(f"[emails] {err}")
+    return JSONResponse(d, headers={"X-Cache": "hit" if hit else "miss"})
 
 
 async def compute_campaign(campaign_id: str) -> dict:
@@ -213,7 +235,43 @@ async def compute_campaign(campaign_id: str) -> dict:
 async def campaign(campaign_id: str):
     if not _CAMPAIGN_ID.fullmatch(campaign_id) or campaign_id not in await _campaign_ids():
         return JSONResponse({"error": "unknown campaign"}, status_code=404)
-    return await send(f"campaign:{campaign_id}", lambda: compute_campaign(campaign_id))
+    try:
+        d, hit = await cached(f"campaign:{campaign_id}", lambda: compute_campaign(campaign_id))
+    except Exception as err:  # noqa: BLE001
+        return JSONResponse({"error": str(err)}, status_code=500)
+    d = dict(d)
+    d["canGenerate"] = emails.enabled()
+    try:
+        stored = await emails.latest_done("campaign", campaign_id)
+        if stored:
+            d["email"] = _pick(stored["result"])
+            d["pdfAvailable"] = bool(OUTPUTS_PATH and stored["pdf_file"])
+            d["emailMeta"] = {k: stored[k] for k in ("by", "at", "source")}
+        d["generation"] = await emails.status("campaign", campaign_id)
+    except Exception as err:  # noqa: BLE001
+        print(f"[emails] {err}")
+    return JSONResponse(d, headers={"X-Cache": "hit" if hit else "miss"})
+
+
+@router.post("/api/dashboard/campaign/{campaign_id}/generate")
+async def generate_campaign_email(campaign_id: str, req: Request):
+    """Generate (or regenerate) this campaign's email: starts the recommendation pipeline as a Databricks job."""
+    if not _CAMPAIGN_ID.fullmatch(campaign_id) or campaign_id not in await _campaign_ids():
+        return JSONResponse({"error": "unknown campaign"}, status_code=404)
+    try:
+        return await emails.start("campaign", campaign_id, campaign_id.rsplit("-C", 1)[0], current_user_email(req))
+    except Exception as err:  # noqa: BLE001
+        return JSONResponse({"error": str(err)}, status_code=502)
+
+
+@router.get("/api/dashboard/campaign/{campaign_id}/generation")
+async def campaign_email_generation(campaign_id: str):
+    if not _CAMPAIGN_ID.fullmatch(campaign_id):
+        return JSONResponse({"error": "unknown campaign"}, status_code=404)
+    try:
+        return await emails.status("campaign", campaign_id)
+    except Exception as err:  # noqa: BLE001
+        return JSONResponse({"error": str(err)}, status_code=502)
 
 
 @router.get("/api/dashboard/pdf/campaign/{campaign_id}")
@@ -221,6 +279,9 @@ async def campaign_pdf(campaign_id: str):
     """A campaign's recommendation email as the pipeline rendered it."""
     if not OUTPUTS_PATH or not _CAMPAIGN_ID.fullmatch(campaign_id) or campaign_id not in await _campaign_ids():
         return JSONResponse({"error": "unknown campaign"}, status_code=404)
+    stored = await emails.latest_done("campaign", campaign_id)
+    if stored and stored["pdf_file"]:
+        return await _send_pdf(stored["pdf_file"], campaign_id)
     rows = await q(f"SELECT pdf_file FROM {GOLD}.qry_campaign_pipeline_results WHERE campaign_id = {sql_str(campaign_id)}")
     return await _send_pdf(rows[0]["pdf_file"] if rows else None, campaign_id)
 

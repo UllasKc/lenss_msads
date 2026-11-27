@@ -30,6 +30,7 @@ import argparse
 from datetime import date, timedelta
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -391,14 +392,31 @@ def output_exists(db: Databricks, cfg: dict) -> bool:
     return db.run("fs", "ls", f"dbfs:{out}/lenss_accounts.jsonl", check=False, output_json=False) is not None
 
 
-def run_pipeline_job(db: Databricks, cfg: dict, state: dict, extra: list[str], what: str) -> None:
-    """Runs pipeline/ads_pipeline.py as a one-time serverless job (model serving, no keys) and waits for it."""
-    paths = volume_paths(cfg)
-    code_dir = f"/Workspace/Users/{state['user']}/{cfg['app_name']}-pipeline"
+def pipeline_code_dir(cfg: dict, state: dict) -> str:
+    return f"/Workspace/Users/{state['user']}/{cfg['app_name']}-pipeline"
+
+
+def upload_pipeline_code(db: Databricks, cfg: dict, state: dict) -> str:
+    code_dir = pipeline_code_dir(cfg, state)
     db.run("workspace", "mkdirs", code_dir, output_json=False)
     for f in PIPELINE_CODE:
         db.run("workspace", "import", f"{code_dir}/{f}", "--file", str(REPO_DIR / "pipeline" / f),
                "--format", "AUTO", "--overwrite", output_json=False)
+    return code_dir
+
+
+def pipeline_settings(cfg: dict, state: dict) -> dict:
+    """What the app needs to start a pipeline run itself (Generate / Regenerate email)."""
+    paths = volume_paths(cfg)
+    return {"code_dir": pipeline_code_dir(cfg, state), "input": paths["input"], "output": paths["output"],
+            "model": cfg["pipeline_model"], "fallback_model": cfg["pipeline_fallback_model"] or "",
+            "dependencies": PIPELINE_DEPENDENCIES, "run_name": f"{cfg['app_name']} recommendation pipeline"}
+
+
+def run_pipeline_job(db: Databricks, cfg: dict, state: dict, extra: list[str], what: str) -> None:
+    """Runs pipeline/ads_pipeline.py as a one-time serverless job (model serving, no keys) and waits for it."""
+    paths = volume_paths(cfg)
+    code_dir = upload_pipeline_code(db, cfg, state)
     for ep in (cfg["pipeline_model"], cfg["pipeline_fallback_model"]):
         if ep and db.run("serving-endpoints", "get", ep, check=False) is None:
             raise DeployError(f"Pipeline model endpoint '{ep}' not found in this workspace (config pipeline_model)")
@@ -480,6 +498,7 @@ def step_pipeline(db: Databricks, sql: Sql, cfg: dict, state: dict, explicit: bo
     else:
         log("Reusing the last pipeline run's account emails (run `--only pipeline` to write them again)")
     load_pipeline_tables(db, sql, cfg)
+    store_generated_emails(db, cfg, state)
 
 
 def step_campaigns(db: Databricks, sql: Sql, cfg: dict, state: dict, explicit: bool) -> None:
@@ -501,6 +520,7 @@ def step_campaigns(db: Databricks, sql: Sql, cfg: dict, state: dict, explicit: b
         return
     run_pipeline_job(db, cfg, state, ["--skip-accounts", "--campaigns", ",".join(todo)], f"{len(todo)} campaign email(s)")
     load_pipeline_tables(db, sql, cfg)
+    store_generated_emails(db, cfg, state)
 
 
 def step_views(sql: Sql, cfg: dict) -> None:
@@ -718,6 +738,52 @@ def write_eval_cases(db: Databricks, cfg: dict, state: dict) -> None:
         log(f"WARNING: could not seed evaluation cases ({e})")
 
 
+def store_generated_emails(db: Databricks, cfg: dict, state: dict) -> None:
+    """The latest account and campaign emails the pipeline has written, kept in Lakebase (chatapp.generated_emails),
+    one per target with the ones generated from the app: a stored email as new or newer is kept, an older one replaced.
+    """
+    if "lakebase_host" not in state:
+        return
+    gold = f"{cfg['catalog']}.{cfg['schema_prefix']}_gold"
+    sql = Sql(db, state["warehouse_id"])
+    rows = []
+    for scope, q in (("account", f"SELECT account_id, account_id, model, pdf_file, result_json FROM {gold}.qry_pipeline_results"),
+                     ("campaign", f"SELECT campaign_id, account_id, model, pdf_file, result_json FROM {gold}.qry_campaign_pipeline_results")):
+        try:
+            rows += [(scope, *r) for r in sql.execute(q)]
+        except DeployError as e:
+            log(f"  (no {scope} emails to store yet: {str(e).splitlines()[0][:100]})")
+    try:
+        conn = pg_connect(db, state, cfg["lakebase_database"])
+        conn.autocommit = True
+        added = 0
+        with conn.cursor() as cur:
+            for scope, target, account, model, pdf, result in rows:
+                parsed = json.loads(result or "{}") or {}
+                # NaN (a keyword with no conversions) is not valid JSON for Postgres: null.
+                fin = lambda o: (o if math.isfinite(o) else None) if isinstance(o, float) else [fin(x) for x in o] if isinstance(o, list)                     else {k: fin(v) for k, v in o.items()} if isinstance(o, dict) else o  # noqa: E731
+                result = json.dumps(fin(parsed))
+                generated = parsed.get("generated_at")
+                # Only the latest email per target is kept: skip when the stored one is as new or newer
+                # (e.g. regenerated from the app), otherwise replace it.
+                cur.execute("SELECT 1 FROM chatapp.generated_emails WHERE scope = %s AND target_id = %s AND status = 'done' "
+                            "AND finished_at >= COALESCE(%s::timestamptz, now())", (scope, target, generated))
+                if cur.fetchone():
+                    continue
+                cur.execute("DELETE FROM chatapp.generated_emails WHERE scope = %s AND target_id = %s AND status <> 'running'", (scope, target))
+                cur.execute(
+                    "INSERT INTO chatapp.generated_emails (scope, target_id, account_id, status, requested_by, requested_at, finished_at, "
+                    "model, pdf_file, result_json, source) "
+                    "VALUES (%s, %s, %s, 'done', 'deploy', COALESCE(%s::timestamptz, now()), COALESCE(%s::timestamptz, now()), %s, %s, %s::jsonb, 'deploy')",
+                    (scope, target, account, generated, generated, model, pdf, result))
+                added += 1
+        conn.close()
+        log(f"Generated emails stored in Lakebase: {added} new of {len(rows)} ({sum(1 for r in rows if r[0] == 'account')} account, "
+            f"{sum(1 for r in rows if r[0] == 'campaign')} campaign)")
+    except Exception as e:  # never fail a deploy over it
+        log(f"WARNING: could not store the generated emails in Lakebase ({e})")
+
+
 def step_lakebase(db: Databricks, cfg: dict, state: dict, cfg_path: Path) -> None:
     project = f"projects/{cfg['lakebase_project']}"
     proj = db.run("postgres", "get-project", project, check=False)
@@ -757,6 +823,7 @@ def step_lakebase(db: Databricks, cfg: dict, state: dict, cfg_path: Path) -> Non
     save_state(cfg_path, state)
     write_cache_versions(db, cfg, state)
     write_eval_cases(db, cfg, state)
+    store_generated_emails(db, cfg, state)
     log(f"Lakebase ready: {state['lakebase_host']} / {cfg['lakebase_database']}")
 
 
@@ -772,6 +839,8 @@ def write_app_yaml(app_dir: Path, cfg: dict, state: dict) -> None:
         f"  - name: LENSS_GOLD_SCHEMA\n    value: {gold}\n"
         # The pipeline's emails (PDF) and full results (JSON); the app has READ VOLUME on it.
         f"  - name: LENSS_OUTPUTS_PATH\n    value: {volume_paths(cfg)['output']}\n"
+        # Generate / Regenerate email: the app starts the pipeline job itself (as its service principal).
+        f"  - name: LENSS_PIPELINE\n    value: '{json.dumps(pipeline_settings(cfg, state), separators=(',', ':'))}'\n"
         # The data's snapshot date (config as_of_date): the Command Center, Explorer and texts quote it.
         f"  - name: LENSS_AS_OF_DATE\n    value: '{cfg['as_of_date']}'\n"
         "  # Direct endpoint host, not the '-pooler' one (it rejects OAuth logins).\n"
@@ -1246,6 +1315,11 @@ def step_app(db: Databricks, sql: Sql, cfg: dict, state: dict, cfg_path: Path) -
             log(f"Serving endpoint {cfg['title_endpoint']} not found — sessions will be named from the question text")
     # Optional AI features: each model the app calls is bound with CAN_QUERY (no keys).
     state["ai_config"] = resolve_ai_config(db, cfg)
+    # The recommendation pipeline's models, for Generate / Regenerate email (runs as the app's service principal).
+    for j, endpoint in enumerate([e for e in (cfg["pipeline_model"], cfg["pipeline_fallback_model"]) if e], start=1):
+        if db.run("serving-endpoints", "get", endpoint, check=False) is not None:
+            spec["resources"].append({"name": f"pipeline-model-{j}", "description": "Model for the recommendation pipeline (email generation)",
+                                      "serving_endpoint": {"name": endpoint, "permission": "CAN_QUERY"}})
     for i, endpoint in enumerate(ai_endpoints(state["ai_config"]), start=1):
         if endpoint == state.get("title_endpoint"):
             continue  # already bound as title-model
@@ -1272,6 +1346,16 @@ def step_app(db: Databricks, sql: Sql, cfg: dict, state: dict, cfg_path: Path) -
     sql.execute(f"GRANT SELECT ON SCHEMA {c}.{p}_gold TO `{sp}`")
     sql.execute(f"GRANT READ VOLUME ON VOLUME {c}.{p}_gold.pipeline_outputs TO `{sp}`")
     log("Granted USE SCHEMA / SELECT on gold and READ VOLUME on gold.pipeline_outputs to the app's service principal")
+    # Generate / Regenerate email: the app's pipeline runs read the inputs and write the emails.
+    sql.execute(f"GRANT WRITE VOLUME ON VOLUME {c}.{p}_gold.pipeline_outputs TO `{sp}`")
+    sql.execute(f"GRANT USE SCHEMA ON SCHEMA {c}.{p}_bronze TO `{sp}`")
+    sql.execute(f"GRANT READ VOLUME ON VOLUME {c}.{p}_bronze.raw_files TO `{sp}`")
+    code_dir = upload_pipeline_code(db, cfg, state)
+    obj = (db.run("workspace", "get-status", code_dir, check=False) or {}).get("object_id")
+    ok = obj and db.run("workspace", "update-permissions", "directories", str(obj), check=False,
+                        json_body={"access_control_list": [{"service_principal_name": sp, "permission_level": "CAN_READ"}]}) is not None
+    log("Email generation from the app: inputs readable, outputs writable, pipeline code shared with the app's service principal"
+        if ok else "WARNING: couldn't share the pipeline code folder with the app; Generate email in the app will fail")
     state["catalog_access_pending"] = not catalog_ok
     # The workspace ID is in the app's URL (https://<app>-<workspace id>.<region>.databricksapps.com).
     m = re.search(r"-(\d{10,})\.", state["app_url"] or "")

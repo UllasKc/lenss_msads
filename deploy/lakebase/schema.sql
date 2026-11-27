@@ -199,3 +199,25 @@ CREATE INDEX IF NOT EXISTS idx_chat_sessions_user ON chatapp.chat_sessions (user
 CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chatapp.chat_messages (session_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_usage_log_created ON chatapp.usage_log (created_at);
 CREATE INDEX IF NOT EXISTS idx_usage_log_user ON chatapp.usage_log (user_email);
+
+-- Recommendation emails generated for accounts and campaigns: only the latest per target is kept (seeded by the deploy from
+-- the pipeline's outputs, and replaced when someone presses Generate / Regenerate in the app). The app shows the
+-- newest finished one; a running row is a pipeline job in progress.
+CREATE TABLE IF NOT EXISTS chatapp.generated_emails (
+  email_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  scope TEXT NOT NULL CHECK (scope IN ('account','campaign')),
+  target_id TEXT NOT NULL,
+  account_id TEXT,
+  status TEXT NOT NULL CHECK (status IN ('running','done','failed')),
+  job_run_id BIGINT,
+  run_page_url TEXT,
+  requested_by TEXT,
+  requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  finished_at TIMESTAMPTZ,
+  model TEXT,
+  pdf_file TEXT,
+  result_json JSONB,
+  error TEXT,
+  source TEXT NOT NULL DEFAULT 'app'
+);
+CREATE INDEX IF NOT EXISTS generated_emails_target ON chatapp.generated_emails (scope, target_id, requested_at DESC);

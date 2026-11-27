@@ -9,6 +9,8 @@ env:
     value: cnx_automl_dev.lenss_msads_gold
   - name: LENSS_OUTPUTS_PATH
     value: /Volumes/cnx_automl_dev/lenss_msads_gold/pipeline_outputs/latest
+  - name: LENSS_PIPELINE
+    value: '{"code_dir":"/Workspace/Users/ullaskc98@gmail.com/lenss-msads-pipeline","input":"/Volumes/cnx_automl_dev/lenss_msads_bronze/raw_files/input","output":"/Volumes/cnx_automl_dev/lenss_msads_gold/pipeline_outputs/latest","model":"databricks-gpt-oss-120b","fallback_model":"databricks-llama-4-maverick","dependencies":["pdfplumber","reportlab","scikit-learn","scipy","pandas","numpy","pydantic>=2","matplotlib","databricks-sdk>=0.40"],"run_name":"lenss-msads recommendation pipeline"}'
   - name: LENSS_AS_OF_DATE
     value: '2026-10-03'
   # Direct endpoint host, not the '-pooler' one (it rejects OAuth logins).

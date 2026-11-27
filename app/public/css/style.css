@@ -1602,3 +1602,20 @@ tr.click:hover td{background:#F1F7FB}
 .click-bar{cursor:pointer;margin-bottom:14px}
 .click-bar:last-child{margin-bottom:0}
 .click-bar .hbar-sub{margin-top:4px}
+
+/* Account manager: which account and campaign the page is about, between the pickers and the figures */
+.am-context{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px;margin:-4px 0 14px;padding:10px 16px;background:#fff;border:1px solid var(--line);border-left:4px solid var(--brand-2);border-radius:12px;font-size:15px}
+.am-context b{font:800 15.5px var(--display);color:#0B2A3C}
+.am-ctx-l{font:700 10.5px var(--body);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.am-ctx-sep{color:#94A3B8;font-size:18px;margin:0 6px}
+.am-context .mono{font-size:12px;margin-left:4px}
+/* Generate / Regenerate email */
+.am-sec > h2 .gen-slot{margin-left:auto}
+.gen-btn{display:inline-flex;align-items:center;gap:7px;padding:8px 14px;font-size:13px}
+.gen-btn svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2}
+.gen-btn:disabled{opacity:.6;cursor:default}
+.gen-note{display:flex;gap:12px;align-items:flex-start;border-radius:12px;padding:12px 16px;margin:0 0 12px;font-size:13.5px;line-height:1.55}
+.gen-note.running{background:var(--brand-soft);border:1px solid #BFDCE8;color:#0B2A3C}
+.gen-note.failed{background:#FEF2F2;border:1px solid #FECACA;color:#991B1B}
+.gen-spin{flex:none;width:18px;height:18px;margin-top:2px;border-radius:50%;border:3px solid #BFDCE8;border-top-color:var(--brand-2);animation:genspin 1s linear infinite}
+@keyframes genspin{to{transform:rotate(360deg)}}

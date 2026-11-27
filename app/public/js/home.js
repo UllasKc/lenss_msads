@@ -131,18 +131,8 @@ function renderHero(s) {
     ['Recommendations ready', count(s.recommendations), `${count(s.high_priority_recommendations)} high priority · 3 emails`, 'mail'],
   ].map(([l, v, sub, ic]) => `<div class="hs"><div class="hs-ico">${icon(ic)}</div><div><div class="hs-l">${l}</div><div class="hs-v">${v}</div><div class="hs-s">${sub}</div></div></div>`).join('');
   const when = (v) => { const d = v ? new Date(String(v).replace(' ', 'T') + 'Z') : null; return d && !isNaN(d) ? d.toLocaleString() : v; };
-  document.getElementById('heroNote').innerHTML = `<div><b>How the opportunity is sized:</b> the additional impressions each account would win at its vertical's benchmark impression share, at the account's own click rate, conversion rate and order value. Computed in Python from the campaign data, not by AI. EUR totals convert GBP at ${ruleVal('fx_gbp_to_eur', 1.17)}.</div>` +
+  document.getElementById('heroNote').innerHTML = `<div>The opportunity is what each account would earn at its vertical's benchmark impression share, worked out from the campaign data (not by AI). Totals in EUR.</div>` +
     (s.data_refreshed_at ? `<div class="hero-refresh">Data refreshed on ${esc(when(s.data_refreshed_at))}</div>` : '');
-}
-
-function renderKpis(s) {
-  document.getElementById('execKpis').innerHTML = [
-    xkpi('Impressions', compact(s.impressions), `of ${compact(s.eligible_impressions)} eligible`, 'eye', 'Times the ads showed this quarter.'),
-    xkpi('Missed impressions', compact(s.missed_impressions), `${pc(s.lost_to_rank_pct, 0)} to rank, ${pc(s.lost_to_budget_pct, 0)} to budget`, 'alert', 'Eligible searches the ads did not show for.', 'x-bad'),
-    xkpi('Clicks', compact(s.clicks), `${count(s.conversions)} conversions`, 'click', 'Paid clicks this quarter, across all accounts.'),
-    xkpi('Campaigns', count(s.campaigns), `${count(s.rank_limited_campaigns)} rank-limited · ${count(s.budget_limited_campaigns)} budget-limited · ${count(s.healthy_campaigns)} healthy`, 'layers', `<button class="view-btn sm" data-list="material">See the ${count(s.material_campaigns)} material campaigns</button>`),
-    xkpi('Accounts', count(s.accounts), `${count(s.rank_constrained_accounts)} held back by rank · ${count(s.budget_constrained_accounts)} by budget`, 'pulse', `${count(s.verticals)} verticals in ${count(s.countries)} countries`, 'x-warn'),
-  ].join('');
 }
 
 function renderExecSummary(s, o) {
@@ -205,48 +195,29 @@ function renderShareLoss(s, o) {
     { q: 'For each account, how much impression share is won, lost to budget and lost to rank, and what does that mean for the recommendation?', mode: 'chat' },
     (o.accounts || []).map(a => { const r = by[a.account_id] || {};
       return `<div class="sl-row"><div class="sl-top"><span><b>${esc(a.vertical)}</b> <span class="muted">${esc(a.account_id)}</span></span><span>${pc(r.Won)} won</span></div>${stack(r.Won, r['Lost to budget'], r['Lost to rank'])}</div>`; }).join('') + stackLegend);
-  const types = o.campaignTypes || [];
-  const max = Math.max(...types.map(t => num(t.spend_eur) || 0), 1);
-  panel('pnlTypes', 'Performance by campaign type', 'Spend in EUR, with ROAS, impression share and revenue opportunity. Click a type for its campaigns.',
-    { q: 'Which campaign types perform best and worst across the portfolio, and where is the revenue opportunity by type?', mode: 'chat' },
-    types.map(t => `<div class="click-bar" data-list="type" data-value="${esc(t.campaign_type)}" data-title="${esc(t.campaign_type)} campaigns">${bar(`${esc(t.campaign_type)} <span class="muted">· ${count(t.campaigns)} campaigns</span>`, t.spend_eur, max, money(t.spend_eur), 'brand',
-      `ROAS ${roas(t.roas)} · ${pc(t.impression_share_pct)} share · opportunity ${money(t.revenue_opportunity_eur)}`)}</div>`).join(''));
 }
 
 function renderPriority(o) {
   const rows = o.priority || [];
-  const total = rows.reduce((a, r) => a + (num(r.revenue_opportunity_eur) || 0), 0);
-  setTake('ch4Take', `<b>${rows.length}</b> campaigns carry the portfolio's revenue opportunity (the material campaigns and those the pipeline flagged). ` +
-    `The top three: ${rows.slice(0, 3).map(r => `<b>${esc(r.campaign_name)}</b> (${esc(r.account_id)})`).join(', ')}.`);
-  panel('pnlPriority', 'Campaigns to fix first', `Ranked by their share of the revenue opportunity (${money(total)} in EUR). Click a campaign to open it.`,
+  const top = rows.slice(0, 5);
+  setTake('ch4Take', `Start with these. The top three: ${rows.slice(0, 3).map(r => `<b>${esc(r.campaign_name)}</b> (${esc(r.account_id)})`).join(', ')}.`);
+  panel('pnlPriority', 'Campaigns to fix first', 'The biggest share of the revenue opportunity. Click a campaign to open it.',
     { q: 'Which campaigns have the largest revenue opportunity and what is the recommended action for each?', mode: 'chat' },
-    `<div class="table-scroll"><table class="nice"><thead><tr><th>Campaign</th><th>Account</th><th>Type</th><th>Constraint</th><th>Impression share</th><th>Lost to rank · budget</th><th>Opportunity</th><th>Recommended action</th></tr></thead><tbody>
-    ${rows.map(r => `<tr class="click" data-open-campaign="${esc(r.campaign_id)}"><td><b>${esc(r.campaign_name)}</b></td><td class="mono">${esc(r.account_id)}</td><td>${esc(r.campaign_type)}</td>
-      <td>${consChip(r.constraint_label)}</td><td>${pc(r.impression_share_pct)}</td><td>${pc(r.lost_to_rank_pct, 0)} · ${pc(r.lost_to_budget_pct, 0)}</td>
-      <td><b>${money(r.revenue_opportunity, r.currency)}</b></td><td>${esc(r.finding_action || '—')}</td></tr>`).join('')}</tbody></table></div>`);
-}
-
-function renderMarket(o) {
-  const facts = o.whyNow || [];
-  setTake('ch5Take', `Every email pairs the account's own number with independent market research. <b>${facts.length}</b> market facts back the "why now" case across the three accounts, from four research vendors.`);
-  const by = {};
-  facts.forEach(f => { (by[f.account_id] ||= []).push(f); });
-  panel('pnlMarket', 'The market evidence behind each email', 'The account-level "why act now" facts, each stated against the account\'s own number. Synthetic research for the pilot.',
-    { q: 'Why should each account act now? Summarise the market evidence matched to each account against its own numbers.', mode: 'agent' },
-    `<div class="mkt-grid">${(o.accounts || []).map(a => `<div><h4>${esc(a.vertical)} · ${esc(a.country)}</h4>
-      ${(by[a.account_id] || []).map(f => `<div class="mkt-fact"><div class="mf-v">${esc(f.vendor)}</div><div class="mf-t">${esc(f.fact)}</div><div class="mf-a">${esc(f.account_vs_market)}</div></div>`).join('') || '<div class="muted">No market facts matched.</div>'}</div>`).join('')}</div>`);
+    `<div class="table-scroll"><table class="nice"><thead><tr><th>Campaign</th><th>Account</th><th>What limits it</th><th>Opportunity</th><th>Recommended action</th></tr></thead><tbody>
+    ${top.map(r => `<tr class="click" data-open-campaign="${esc(r.campaign_id)}"><td><b>${esc(r.campaign_name)}</b></td><td class="mono">${esc(r.account_id)}</td>
+      <td>${consChip(r.constraint_label)}</td><td><b>${money(r.revenue_opportunity, r.currency)}</b></td><td>${esc(r.finding_action || '—')}</td></tr>`).join('')}</tbody></table></div>
+    ${rows.length > top.length ? `<div class="panel-note"><button class="view-btn" data-list="material" data-title="Campaigns to fix">See all ${rows.length} campaigns</button></div>` : ''}`);
 }
 
 async function loadExec() {
-  summaryReady.then(renderHero).then(() => renderKpis(SUMMARY)).catch(err => {
+  summaryReady.then(renderHero).catch(err => {
     console.error(err); document.getElementById('heroSub').textContent = 'Some figures could not be loaded. Please refresh the page.'; });
-  ['pnlShareLoss', 'pnlTypes', 'pnlPriority', 'pnlMarket'].forEach(id => { const el = document.getElementById(id); if (el && !el.innerHTML.trim()) el.innerHTML = skel; });
+  ['pnlShareLoss', 'pnlPriority'].forEach(id => { const el = document.getElementById(id); if (el && !el.innerHTML.trim()) el.innerHTML = skel; });
   const [s, o] = await Promise.all([summaryReady, overviewReady]);
   renderExecSummary(s, o);
   renderAccountCards(o);
   renderShareLoss(s, o);
   renderPriority(o);
-  renderMarket(o);
   fillAccountPicker();
 }
 
@@ -369,7 +340,7 @@ function renderAccount(d) {
   actions.push(`<button class="btn ghost" data-ask="${esc(`Give me a full briefing on the ${a.vertical} account ${a.account_id}: how it is performing, why it is ${a.primary_constraint}, its recommendations and the market evidence behind them.`)}" data-mode="agent">${icon('spark')}Ask LensS</button>`);
   setActions(actions.join(''));
   const conf = num(a.confidence), urg = num(a.urgency);
-  const html = [];
+  const html = [contextBar(a, null)];
   html.push(`<div class="am-kpis">
     ${xkpi('Spend', money(a.spend, cur), `${signed(a.spend_qoq_change_pct, 0)} on the prior quarter`, 'cash')}
     ${xkpi('Revenue · ROAS', money(a.revenue, cur), `${roas(a.roas)} · ${count(a.conversions)} conversions`, 'gap')}
@@ -515,7 +486,7 @@ function renderCampaign(d, acct) {
   const related = (acct?.email?.ads_analysis?.recommendation_cards || []).map((r, i) => ({ ...r, n: i + 1 }))
     .filter(r => `${r.title} ${r.what_data_shows} ${(r.recommended_steps || []).join(' ')}`.toLowerCase().includes(lowerName));
   const share = acct?.email?.rollup?.campaign_revenue?.[c.campaign_name];
-  const html = [];
+  const html = [contextBar(c, c)];
   html.push(`<div class="am-kpis">
     ${xkpi('Spend', money(c.spend, cur), `${signed(c.spend_qoq_change_pct, 0)} on the prior quarter`, 'cash')}
     ${xkpi('Revenue · ROAS', money(c.revenue, cur), `${roas(c.roas)} · ${num(c.conversions) ?? '—'} conversions`, 'gap')}
@@ -539,16 +510,41 @@ function renderCampaign(d, acct) {
   html.push(`<div class="grid two" style="margin-top:14px"><div class="card panel"><div class="panel-head"><div><h3>Month by month</h3><div class="panel-sub">Spend (${esc(cur)}) and conversions in the report period.</div></div></div><div class="chart-box"><canvas id="cpTrend"></canvas></div></div>
     <div class="card panel"><div class="panel-head"><div><h3>Device mix</h3><div class="panel-sub">Share of impressions, clicks and spend by device.</div></div></div><div class="chart-box"><canvas id="cpDevice"></canvas></div></div></div>`);
   const e = d.email;
+  const g = d.generation || {};
+  const running = g.status === 'running';
+  const when = (v) => { const t = v ? new Date(v) : null; return t && !isNaN(t) ? t.toLocaleString() : ''; };
+  const meta = d.emailMeta;
+  const genBtn = d.canGenerate ? `<button class="btn${e ? ' ghost' : ''} gen-btn" id="amGenerate" ${running ? 'disabled' : ''}>${icon('spark')}${running ? 'Generating…' : e ? 'Regenerate email' : 'Generate email'}</button>` : '';
+  const genNote = running
+    ? `<div class="gen-note running"><span class="gen-spin" aria-hidden="true"></span><div><b>Writing this campaign's email.</b> The recommendation pipeline is running in Databricks (started ${esc(when(g.requested_at))}${g.requested_by ? ` by ${esc(g.requested_by)}` : ''}). It takes about 2–4 minutes; this page updates by itself.${g.run_page_url ? ` <a href="${esc(g.run_page_url)}" target="_blank" rel="noopener">See the run</a>` : ''}</div></div>`
+    : g.status === 'failed' ? `<div class="gen-note failed"><b>The last attempt failed</b> (${esc(when(g.finished_at || g.requested_at))}): ${esc(g.error || 'unknown error')}${e ? '. The email below is the latest one that succeeded.' : '.'}</div>` : '';
   html.push(`<section class="am-sec"><h2>${icon('mail')} The campaign email <span class="sect-note">${e
-    ? `about this campaign only, ready to send${e.generated_at ? ` · drafted ${esc(String(e.generated_at).slice(0, 10))} by ${esc((e.models_used || [e.model]).join(', '))}` : ''}`
-    : 'not generated for this campaign'}</span></h2>
+    ? `about this campaign only, ready to send${e.generated_at ? ` · drafted ${esc(when(e.generated_at) || String(e.generated_at).slice(0, 10))} by ${esc((e.models_used || [e.model]).join(', '))}` : ''}${meta && meta.source === 'app' && meta.by ? ` · generated by ${esc(meta.by)}` : ''}`
+    : 'not generated yet for this campaign'}</span><span class="gen-slot">${genBtn}</span></h2>${genNote}
     ${e ? emailHtml({ email: e, campaigns: [c] })
-      : `<div class="card panel"><p class="diag">No campaign-level email has been generated for this campaign in this workspace. The account's email covers it${share ? ` (its share: <b>${moneyFull(share, acct.email.account.currency_symbol)}</b>)` : ''}: <button class="ask-link plain" data-open-account="${esc(c.account_id)}">open the account email</button>.</p>
-         <p class="muted" style="font-size:12.5px">Campaign emails are generated by the deploy's <code>campaigns</code> step for the campaigns in the deploy config (<code>pipeline_campaigns</code>).${(AM.campaignEmails || new Set()).size ? ` In this account: ${[...AM.campaignEmails].map(x => `<button class="ask-link plain" data-open-campaign="${esc(x)}">${esc(x)}</button>`).join(', ')}.` : ''}</p></div>`}</section>`);
+      : running ? '' : `<div class="card panel"><p class="diag">No email has been generated for this campaign yet. ${d.canGenerate ? '<b>Generate email</b> writes one now from this campaign\'s own data and the market research (about 2–4 minutes). ' : ''}Until then the account's email covers it${share ? ` (its share: <b>${moneyFull(share, acct.email.account.currency_symbol)}</b>)` : ''}: <button class="ask-link plain" data-open-account="${esc(c.account_id)}">open the account email</button>.</p></div>`}</section>`);
   const hasDetail = (d.keywords || []).length + (d.searchTerms || []).length + (d.negatives || []).length + (d.ads || []).length;
   html.push(`<section class="am-sec"><h2>The evidence underneath</h2><div class="card panel">${hasDetail ? evidenceTabs(d, cur, 'campaign') : '<div class="muted">No keyword, search-term, negative-keyword or ad detail was pulled for this campaign (the detail covers the campaigns analysts dig into).</div>'}</div></section>`);
   document.getElementById('amBody').innerHTML = html.join('');
   if (e) { drawEmailCharts(e); document.getElementById('amCopy')?.addEventListener('click', (ev) => copyEmail(d, ev.currentTarget)); }
+  document.getElementById('amGenerate')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    if (e && !confirm('Regenerate this campaign\'s email? The new email replaces the current one (only the latest is kept).')) return;
+    btn.disabled = true;
+    btn.innerHTML = `${icon('spark')}Starting…`;
+    try {
+      const r = await fetch(`/api/dashboard/campaign/${encodeURIComponent(c.campaign_id)}/generate`, { method: 'POST' });
+      const s = await r.json();
+      if (!r.ok) throw new Error(s.error || 'HTTP ' + r.status);
+    } catch (err) {
+      alert('The email could not be generated: ' + err.message);
+      btn.disabled = false;
+      btn.innerHTML = `${icon('spark')}${e ? 'Regenerate email' : 'Generate email'}`;
+      return;
+    }
+    selectCampaign(c.campaign_id);   // shows the running state, then follows it
+  });
+  if (running) watchGeneration(c.campaign_id);
   const tr = d.trend || [];
   chart(document.getElementById('cpTrend'), { type: 'bar', data: { labels: tr.map(t => t.month_label), datasets: [
     { label: `Spend (${cur})`, data: tr.map(t => num(t.spend)), backgroundColor: '#0B6E99', borderRadius: 6, yAxisID: 'y' },
@@ -560,6 +556,29 @@ function renderCampaign(d, acct) {
     { label: 'Clicks %', data: dv.map(x => num(x.clicks_pct)), backgroundColor: '#0B6E99', borderRadius: 5 },
     { label: 'Spend %', data: dv.map(x => num(x.spend_pct)), backgroundColor: '#25E2CC', borderRadius: 5 }] },
     options: { scales: { y: { beginAtZero: true, ticks: { callback: v => v + '%' } } } } });
+}
+
+/** Follows a running Generate / Regenerate until it finishes, then reloads the campaign (if it is still open). */
+let genTimer = null;
+function watchGeneration(cid) {
+  clearTimeout(genTimer);
+  genTimer = setTimeout(async () => {
+    if (AM.campaign !== cid) return;
+    let s;
+    try { s = await getJson(`/api/dashboard/campaign/${encodeURIComponent(cid)}/generation`); } catch { watchGeneration(cid); return; }
+    if (AM.campaign !== cid) return;
+    if (s.status === 'running') { watchGeneration(cid); return; }
+    if (s.status === 'done') AM.campaignEmails = new Set([...(AM.campaignEmails || []), cid]);
+    selectCampaign(cid);
+  }, 10000);
+}
+
+/** Account and campaign, in bold, between the pickers and the figures. */
+function contextBar(a, c) {
+  return `<div class="am-context"><span class="am-ctx-l">Account</span><b>${esc(a.account_id)} · ${esc(a.vertical)} (${esc(a.country)})</b>
+    <span class="am-ctx-sep" aria-hidden="true">›</span><span class="am-ctx-l">Campaign</span>${c
+      ? `<b>${esc(c.campaign_name)}</b><span class="muted mono">${esc(c.campaign_id)} · ${esc(c.campaign_type)}</span>`
+      : '<b>All campaigns</b>'}</div>`;
 }
 
 // ================================================================= persona, navigation, lists

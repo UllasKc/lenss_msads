@@ -7,8 +7,10 @@ the app. Databricks Apps sets DATABRICKS_APP_PORT; locally it defaults to 8000.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import re
+import sys
 import traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -95,5 +97,12 @@ app.mount("/", StaticFiles(directory=PUBLIC, html=True), name="public")
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("DATABRICKS_APP_PORT", "8000")), log_level="info",
-                timeout_keep_alive=75)
+    config = uvicorn.Config(app, host="0.0.0.0", port=int(os.environ.get("DATABRICKS_APP_PORT", "8000")), log_level="info",
+                            timeout_keep_alive=75)
+    if sys.platform == "win32":
+        # Local runs on Windows: async psycopg (Lakebase) needs a selector event loop, and uvicorn would pick the
+        # proactor loop. Databricks Apps runs Linux, where uvicorn.run is used as is.
+        server = uvicorn.Server(config)
+        asyncio.run(server.serve(), loop_factory=asyncio.SelectorEventLoop)
+    else:
+        uvicorn.Server(config).run()

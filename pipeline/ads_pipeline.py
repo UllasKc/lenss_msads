@@ -1539,6 +1539,8 @@ def main():
         print(f"\n=== campaign {row['campaign_id']} ({row['campaign_name']}) ===")
         r = run_campaign(row, ACCOUNTS[row["account_id"]], df, granular)
         campaign_results.append(r)
+        # One file per campaign: the app reads it when a "Generate email" run it started finishes.
+        (OUTPUT_DIR / f"campaign_{row['campaign_id']}_result.json").write_text(json.dumps(r), encoding="utf-8")
         print(f"  constraint: {r['ads_analysis']['primary_constraint']}  cards: {len(r['ads_analysis']['recommendation_cards'])}  "
               f"opportunity: {r['rollup']['revenue_opportunity']:,.0f}")
     if campaign_results or not (FINAL_OUTPUT_DIR / "lenss_campaign_emails.jsonl").exists():
