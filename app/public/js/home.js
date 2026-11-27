@@ -123,13 +123,16 @@ function renderHero(s) {
     `(${signed(s.spend_qoq_change_pct, 0)} on the prior quarter) at <b>${roas(s.roas)}</b> ROAS, but showed up for only <b>${pc(s.impression_share_pct)}</b> of the searches they were eligible for. ` +
     `Closing the gap to each vertical's benchmark is worth about <b>${money(s.revenue_opportunity_eur)}</b> of revenue this quarter.`;
   document.getElementById('heroProgress').innerHTML = `${stack(s.impression_share_pct, s.lost_to_budget_pct, s.lost_to_rank_pct)}
-    <div class="hp-legend"><span><b>${pc(s.impression_share_pct)}</b> won · <b>${pc(s.lost_to_rank_pct)}</b> lost to rank · <b>${pc(s.lost_to_budget_pct)}</b> lost to budget</span><span>${count(s.campaigns)} campaigns</span></div>`;
-  document.getElementById('heroStats').innerHTML = [
-    ['Spend this quarter', money(s.spend_eur), `${signed(s.spend_qoq_change_pct, 0)} on the prior quarter`, 'cash'],
-    ['Revenue · ROAS', money(s.revenue_eur), `${roas(s.roas)} return on ad spend`, 'gap'],
-    ['Revenue opportunity', money(s.revenue_opportunity_eur), `+${compact(s.additional_impressions)} impressions, +${compact(s.additional_clicks)} clicks`, 'target'],
-    ['Recommendations ready', count(s.recommendations), `${count(s.high_priority_recommendations)} high priority · 3 emails`, 'mail'],
-  ].map(([l, v, sub, ic]) => `<div class="hs"><div class="hs-ico">${icon(ic)}</div><div><div class="hs-l">${l}</div><div class="hs-v">${v}</div><div class="hs-s">${sub}</div></div></div>`).join('');
+    <div class="hp-legend"><span><b>${pc(s.impression_share_pct)}</b> won · <b>${pc(s.lost_to_budget_pct)}</b> lost to budget · <b>${pc(s.lost_to_rank_pct)}</b> lost to rank</span><span>${count(s.campaigns)} campaigns</span></div>`;
+  // The portfolio's tiles, the same set as an account's in the account manager view.
+  document.getElementById('execKpis').innerHTML = [
+    xkpi('Spend', money(s.spend_eur), `${signed(s.spend_qoq_change_pct, 0)} on the prior quarter`, 'cash'),
+    xkpi('Revenue · ROAS', money(s.revenue_eur), `${roas(s.roas)} · ${count(s.conversions)} conversions`, 'gap'),
+    xkpi('Impression share', pc(s.impression_share_pct), `${compact(s.impressions)} of ${compact(s.eligible_impressions)} eligible`, 'eye', '', 'x-bad'),
+    xkpi('Lost to rank · budget', `${pc(s.lost_to_rank_pct, 0)} · ${pc(s.lost_to_budget_pct, 0)}`, 'of eligible impressions', 'alert'),
+    xkpi('Revenue opportunity', money(s.revenue_opportunity_eur), `+${compact(s.additional_impressions)} impressions · +${compact(s.additional_clicks)} clicks`, 'target', '', 'x-good'),
+    xkpi('Recommendations', count(s.recommendations), `${count(s.high_priority_recommendations)} high priority · ${count(s.accounts)} emails`, 'mail'),
+  ].join('');
   const when = (v) => { const d = v ? new Date(String(v).replace(' ', 'T') + 'Z') : null; return d && !isNaN(d) ? d.toLocaleString() : v; };
   document.getElementById('heroNote').innerHTML = `<div>The opportunity is what each account would earn at its vertical's benchmark impression share, worked out from the campaign data (not by AI). Totals in EUR.</div>` +
     (s.data_refreshed_at ? `<div class="hero-refresh">Data refreshed on ${esc(when(s.data_refreshed_at))}</div>` : '');
@@ -143,20 +146,32 @@ function renderExecSummary(s, o) {
     ? `${rank} of ${accts.length} accounts have budget but lose auctions on bid and quality: the conversation is about bids and ad quality, not more spend.`
     : `Most accounts are capped by budget: the conversation is about raising budgets where the return is proven.`;
   document.getElementById('execSumBottom').innerHTML = `<span class="es-bl">Bottom line</span>${esc(bottom)}`;
-  const rows = [['ch2', 'The portfolio', `${money(s.spend_eur)} spent at ${roas(s.roas)} ROAS; ${pc(s.impression_share_pct)} of eligible searches won, ${pc(s.lost_to_rank_pct)} lost to rank.`,
-    money(s.revenue_opportunity_eur), 'opportunity', 'good']];
+  // Words on the left, the figures on the right (each figure once). Each row leads to its place on this page.
+  const rows = [['execKpis', 'The portfolio', `Spending more than last quarter, but losing most auctions on ad rank rather than budget.`, [
+    [money(s.revenue_opportunity_eur), 'opportunity', 'good'], [pc(s.impression_share_pct), 'share won', 'brand'], [pc(s.lost_to_rank_pct), 'lost to rank', 'bad']]]];
   accts.forEach(a => {
-    const reason = a.primary_constraint === 'budget-constrained' ? `${pc(a.lost_to_budget_pct)} of eligible impressions cut off by budget`
-      : a.primary_constraint === 'rank-constrained' ? `${pc(a.lost_to_rank_pct)} lost to competitors on rank` : 'riding a demand surge';
-    rows.push(['ch2', `${a.vertical} · ${a.country}`, `${pc(a.impression_share_pct)} impression share, ${reason}. First fix: ${String(a.top_recommendation || '—').replace(/\.$/, '')}.`,
-      money(a.revenue_opportunity, a.currency), 'at stake', a.primary_constraint === 'budget-constrained' ? 'warn' : 'bad', a.account_id]);
+    const budget = a.primary_constraint === 'budget-constrained';
+    const reason = budget ? 'Capped by its daily budget before demand runs out' : a.primary_constraint === 'rank-constrained'
+      ? 'Has budget but loses auctions to competitors on bid and quality' : 'Healthy and riding a demand surge';
+    rows.push([`card-${a.account_id}`, `${a.vertical} · ${a.country}`, `${reason}. First fix: ${String(a.top_recommendation || '—').replace(/\.$/, '')}.`, [
+      [money(a.revenue_opportunity, a.currency), 'at stake', budget ? 'warn' : 'bad'], [pc(a.impression_share_pct), 'share won', 'brand'],
+      [pc(budget ? a.lost_to_budget_pct : a.lost_to_rank_pct), budget ? 'lost to budget' : 'lost to rank', budget ? 'warn' : 'bad']]]);
   });
-  document.getElementById('execSumList').innerHTML = rows.map(([id, label, line, fig, figLabel, tone, aid], i) => `
-    <li><a class="es-row" href="#${id}"${aid ? ` data-open-account="${esc(aid)}"` : ''}>
+  document.getElementById('execSumList').innerHTML = rows.map(([id, label, line, figs], i) => `
+    <li><a class="es-row" href="#${id}" data-jump="${esc(id)}">
       <span class="es-n">${i + 1}</span>
       <span class="es-text"><span class="es-label">${esc(label)}</span><span class="es-line">${esc(line)}</span></span>
-      <span class="es-fig es-${tone}"><b>${fig}</b><small>${esc(figLabel)}</small></span></a></li>`).join('');
+      <span class="es-figs">${figs.map(([v, l, tone]) => `<span class="es-fig es-${tone}"><b>${v}</b><small>${esc(l)}</small></span>`).join('')}</span></a></li>`).join('');
 }
+// A summary row scrolls to its place on this page and briefly highlights it.
+document.getElementById('execSumList').addEventListener('click', (e) => {
+  const a = e.target.closest('[data-jump]');
+  const el = a && document.getElementById(a.dataset.jump);
+  if (!el) return;
+  e.preventDefault();
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+});
 
 function renderAccountCards(o) {
   const accts = o.accounts || [];
@@ -168,7 +183,7 @@ function renderAccountCards(o) {
   document.getElementById('acctCards').innerHTML = accts.map(a => {
     const f = (why[a.account_id] || [])[0];
     const eur = a.currency !== 'EUR' ? `<span>≈ ${money(a.revenue_opportunity_eur)}</span>` : '';
-    return `<div class="acard" style="--acc:${ACCENT[a.vertical] || '#0B6E99'}">
+    return `<div class="acard" id="card-${esc(a.account_id)}" style="--acc:${ACCENT[a.vertical] || '#0B6E99'}">
       <div class="acard-top"><div><div class="acard-v">${esc(a.vertical)} · ${esc(a.country)}</div><div class="acard-id">${esc(a.account_id)} · ${count(a.campaigns)} campaigns</div></div>${consChip(a.primary_constraint)}</div>
       <div class="acard-opp"><b>${money(a.revenue_opportunity, a.currency)}</b><span>revenue opportunity this quarter</span>${eur}</div>
       <div>${stack(a.impression_share_pct, a.lost_to_budget_pct, a.lost_to_rank_pct)}</div>
