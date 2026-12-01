@@ -58,7 +58,7 @@ def signals_of(question: str, turns: list[dict]) -> dict:
             "dataWords": bool(DATA_WORDS.search(question)), "vague": len(turns) > 0 and is_vague_follow_up(question)}
 
 
-PROMPT = """You are the router of LensS Microsoft Ads, an analytics assistant over paid-search advertising data for three pilot
+PROMPT = """You are the router of LensS AdsOutreach, an analytics assistant over paid-search advertising data for three pilot
 advertiser accounts and their campaigns (budgets, spend, impressions, impression share lost to budget or rank, clicks,
 conversions, revenue, ROAS, keywords, search terms, competitors), the recommendations drafted for each account, and market research.
 For the user's latest message, decide:

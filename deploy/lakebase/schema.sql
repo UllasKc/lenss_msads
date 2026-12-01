@@ -221,3 +221,9 @@ CREATE TABLE IF NOT EXISTS chatapp.generated_emails (
   source TEXT NOT NULL DEFAULT 'app'
 );
 CREATE INDEX IF NOT EXISTS generated_emails_target ON chatapp.generated_emails (scope, target_id, requested_at DESC);
+-- One email for several campaigns of an account (scope 'selection', target_id = the account ID; the latest is kept),
+-- and the account manager's notes for an app-generated email.
+ALTER TABLE chatapp.generated_emails DROP CONSTRAINT IF EXISTS generated_emails_scope_check;
+ALTER TABLE chatapp.generated_emails ADD CONSTRAINT generated_emails_scope_check CHECK (scope IN ('account','campaign','selection'));
+ALTER TABLE chatapp.generated_emails ADD COLUMN IF NOT EXISTS campaign_ids TEXT;
+ALTER TABLE chatapp.generated_emails ADD COLUMN IF NOT EXISTS notes TEXT;

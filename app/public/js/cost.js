@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------- Databricks cost (Observability area 8)
-// What LensS Microsoft Ads has cost since its first day, by service, from the billing system
+// What LensS AdsOutreach has cost since its first day, by service, from the billing system
 // tables at list price (GET /api/cost). Other projects in the same workspace are left out:
 // their own apps and Genie spaces entirely, and shared services (warehouse, Lakebase, model
 // serving) in proportion to this project's share of the warehouse's query time.
@@ -99,7 +99,7 @@ function renderCost(el, d) {
   el.innerHTML = `
     <section class="cost-hero">
       <div class="ch-main">
-        <div class="ch-eyebrow">LensS Microsoft Ads · Databricks cost since day 1</div>
+        <div class="ch-eyebrow">LensS AdsOutreach · Databricks cost since day 1</div>
         <div class="ch-total">${fmt(total)}</div>
         <div class="ch-sub">${dateFmt(d.first_day)} to ${dateFmt(last)} · ${span} days · this project only</div>
         <div class="ch-bar" role="img" aria-label="${hEscC(services.map(([p, v]) => `${costService(p)[0]} ${fmt(v)}`).join(', '))}">

@@ -9,7 +9,7 @@
   "pipeline_model": "databricks-gpt-oss-120b",
   "pipeline_fallback_model": "databricks-llama-4-maverick",
   "pipeline_campaigns": ["UK-TRV-001-C02"],
-  "genie_space_title": "LensS Microsoft Ads Analytics",
+  "genie_space_title": "LensS AdsOutreach Analytics",
   "lakebase_project": "lenss-collections-app",
   "lakebase_database": "chatappmsads",
   "app_name": "lenss-msads",

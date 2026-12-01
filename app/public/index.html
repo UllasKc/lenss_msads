@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>LensS Microsoft Ads | Concentrix</title>
+<title>LensS AdsOutreach | Concentrix</title>
 <link rel="icon" type="image/png" href="/img/favicon.png">
 <!-- Deferred scripts run in document order once the page is parsed: Chart.js first, then the app. -->
 <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
@@ -22,7 +22,7 @@
     <img class="cnx-logo" src="/img/concentrix-logo.png" alt="Concentrix" onerror="this.remove();document.querySelector('.cnx-word').hidden=false">
     <span class="cnx-word" hidden>Concentrix</span>
     <span class="brand-div" aria-hidden="true"></span>
-    <div><div class="n">LensS <span>Microsoft Ads</span></div><small>Seller Outreach Intelligence</small></div>
+    <div><div class="n">LensS <span>AdsOutreach</span></div><small>Seller Outreach Intelligence</small></div>
   </div>
   <div class="tabs" role="tablist">
     <button class="on" data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Command Center</button>
@@ -134,6 +134,9 @@
         <div class="am-pickers">
           <div class="field"><label for="amAccount">Account</label><select id="amAccount"><option value="">Choose an account…</option></select></div>
           <div class="field"><label for="amCampaign">Campaign</label><select id="amCampaign" disabled><option value="">All campaigns</option></select></div>
+          <div class="field am-search"><label for="amSearch">Search</label>
+            <input id="amSearch" type="search" placeholder="Account, campaign, ID, vertical…" autocomplete="off" aria-controls="amResults">
+            <div class="am-results" id="amResults" role="listbox" hidden></div></div>
         </div>
       </div>
       <div id="amBody"></div>
@@ -491,7 +494,7 @@
 
     <!-- 7. Responsible AI -->
     <div class="obs-pane" id="pane-rai">
-      <div class="hgroup"><div><h2 class="pane-h">Responsible AI</h2><div class="sub">How LensS Microsoft Ads uses AI, what protects it, and its limits</div></div></div>
+      <div class="hgroup"><div><h2 class="pane-h">Responsible AI</h2><div class="sub">How LensS AdsOutreach uses AI, what protects it, and its limits</div></div></div>
       <div id="raiBody"><div class="card">Loading…</div></div>
     </div>
 
@@ -515,7 +518,7 @@
 
 <footer class="site-foot">
   <div class="site-foot-row">
-    <span><b>LensS Microsoft Ads</b> | Decision intelligence for ad-seller outreach | Certified, governed data</span>
+    <span><b>LensS AdsOutreach</b> | Decision intelligence for ad-seller outreach | Certified, governed data</span>
     <span class="engine-badge"><i class="cnx-dot ok" aria-hidden="true"></i>LensS Intelligence Engine · governed answers · human review required</span>
   </div>
   <div class="site-foot-row muted">

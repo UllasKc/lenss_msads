@@ -1,4 +1,4 @@
-"""LensS Microsoft Ads: the Databricks App's server (FastAPI + uvicorn).
+"""LensS AdsOutreach: the Databricks App's server (FastAPI + uvicorn).
 
 Serves the static UI in public/ and the /api routes. A Python port of the LensS Node/AppKit server:
 the same routes, request and response shapes, Lakebase tables and behaviour. The app calls Genie, the
@@ -40,7 +40,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="LensS Microsoft Ads", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="LensS AdsOutreach", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
 class TrackUse:

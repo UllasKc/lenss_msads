@@ -157,7 +157,8 @@ async def _campaign_ids() -> list[str]:
 
 
 _EMAIL_KEYS = ("scope", "account_id", "campaign_id", "campaign_name", "model", "models_used", "generated_at", "pdf_file",
-               "account", "rollup", "charts", "opportunity_sizing", "ads_analysis", "market_mapping", "email_copy")
+               "account", "rollup", "charts", "opportunity_sizing", "ads_analysis", "market_mapping", "email_copy",
+               "campaign_ids", "campaign_names", "notes")
 
 
 def _pick(r: dict) -> dict:
@@ -215,9 +216,60 @@ async def account(account_id: str):
             d["email"] = _pick(stored["result"])
             d["emailMeta"] = {k: stored[k] for k in ("by", "at", "source")}
         d["campaignEmails"] = sorted(set(d.get("campaignEmails") or []) | set(await emails.targets_with_email("campaign", account_id)))
+        # One email for campaigns the account manager chose (the latest per account), and its generation state.
+        d["canGenerate"] = emails.enabled()
+        sel = await emails.latest_done("selection", account_id)
+        if sel:
+            d["selectionEmail"] = _pick(sel["result"])
+            d["selectionMeta"] = {"by": sel["by"], "at": sel["at"], "source": sel["source"], "notes": sel["notes"],
+                                  "campaignIds": sel["campaign_ids"] or (sel["result"] or {}).get("campaign_ids")}
+        d["selectionGeneration"] = await emails.status("selection", account_id)
     except Exception as err:  # noqa: BLE001 -- Lakebase down: the loaded data still shows
         print(f"[emails] {err}")
     return JSONResponse(d, headers={"X-Cache": "hit" if hit else "miss"})
+
+
+async def _notes_of(req: Request) -> dict:
+    try:
+        body = await req.json()
+    except Exception:  # noqa: BLE001 -- no body: generate without notes
+        body = {}
+    return body if isinstance(body, dict) else {}
+
+
+@router.post("/api/dashboard/account/{account_id}/generate-selection")
+async def generate_selection_email(account_id: str, req: Request):
+    """One email for several campaigns of this account, chosen by the account manager (with optional notes)."""
+    if not _ID.fullmatch(account_id) or account_id not in await _account_ids():
+        return JSONResponse({"error": "unknown account"}, status_code=404)
+    body = await _notes_of(req)
+    known = set(await _campaign_ids())
+    wanted = sorted({str(x) for x in (body.get("campaigns") or []) if isinstance(x, str)})
+    if len(wanted) < 2 or any(not _CAMPAIGN_ID.fullmatch(x) or x not in known or not x.startswith(account_id + "-") for x in wanted):
+        return JSONResponse({"error": "choose at least two campaigns of this account"}, status_code=400)
+    try:
+        return await emails.start("selection", account_id, account_id, current_user_email(req), wanted, body.get("notes") or "")
+    except Exception as err:  # noqa: BLE001
+        return JSONResponse({"error": str(err)}, status_code=502)
+
+
+@router.get("/api/dashboard/account/{account_id}/selection-generation")
+async def selection_email_generation(account_id: str):
+    if not _ID.fullmatch(account_id):
+        return JSONResponse({"error": "unknown account"}, status_code=404)
+    try:
+        return await emails.status("selection", account_id)
+    except Exception as err:  # noqa: BLE001
+        return JSONResponse({"error": str(err)}, status_code=502)
+
+
+@router.get("/api/dashboard/pdf/selection/{account_id}")
+async def selection_pdf(account_id: str):
+    """The email for the selected campaigns of an account, as the pipeline rendered it."""
+    if not OUTPUTS_PATH or not _ID.fullmatch(account_id) or account_id not in await _account_ids():
+        return JSONResponse({"error": "unknown account"}, status_code=404)
+    stored = await emails.latest_done("selection", account_id)
+    return await _send_pdf(stored["pdf_file"] if stored else None, f"{account_id}_selected")
 
 
 async def compute_campaign(campaign_id: str) -> dict:
@@ -258,7 +310,7 @@ async def campaign(campaign_id: str):
         if stored:
             d["email"] = _pick(stored["result"])
             d["pdfAvailable"] = bool(OUTPUTS_PATH and stored["pdf_file"])
-            d["emailMeta"] = {k: stored[k] for k in ("by", "at", "source")}
+            d["emailMeta"] = {k: stored[k] for k in ("by", "at", "source", "notes")}
         d["generation"] = await emails.status("campaign", campaign_id)
     except Exception as err:  # noqa: BLE001
         print(f"[emails] {err}")
@@ -270,8 +322,10 @@ async def generate_campaign_email(campaign_id: str, req: Request):
     """Generate (or regenerate) this campaign's email: starts the recommendation pipeline as a Databricks job."""
     if not _CAMPAIGN_ID.fullmatch(campaign_id) or campaign_id not in await _campaign_ids():
         return JSONResponse({"error": "unknown campaign"}, status_code=404)
+    body = await _notes_of(req)
     try:
-        return await emails.start("campaign", campaign_id, campaign_id.rsplit("-C", 1)[0], current_user_email(req))
+        return await emails.start("campaign", campaign_id, campaign_id.rsplit("-C", 1)[0], current_user_email(req),
+                                  notes=body.get("notes") or "")
     except Exception as err:  # noqa: BLE001
         return JSONResponse({"error": str(err)}, status_code=502)
 

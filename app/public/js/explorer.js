@@ -255,7 +255,7 @@ document.getElementById('xpExport').addEventListener('click', () => {
   const cols = Object.keys(rows[0]);
   const cell = v => (v === null || v === undefined ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
   const f = Object.entries(state.filters).map(([k, v]) => `${k}=${v}`).join('; ') || 'no filters';
-  const csv = [`# LensS Microsoft Ads campaigns (${f})`, cols.join(','), ...rows.map(r => cols.map(c => cell(r[c])).join(','))].join('\n');
+  const csv = [`# LensS AdsOutreach campaigns (${f})`, cols.join(','), ...rows.map(r => cols.map(c => cell(r[c])).join(','))].join('\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
   a.download = 'lenss-campaigns.csv';

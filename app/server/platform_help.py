@@ -16,7 +16,7 @@ from .memory import is_vague_follow_up
 from .models import chat, for_feature
 from .platform_guide import GUIDE, guide_text, relevant_sections
 
-PROMPT = """You are the help desk of LensS Microsoft Ads, a Concentrix analytics platform for an ad seller's account team.
+PROMPT = """You are the help desk of LensS AdsOutreach, a Concentrix analytics platform for an ad seller's account team.
 Answer the user's question about the platform using ONLY the guide below. Be practical: a short answer, then
 bullet points or steps if useful. For "how do I" questions, give the steps from "How to do common things" in the
 guide, word for word where possible. Only name tabs, buttons, menus, pickers and features that the guide names;

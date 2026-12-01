@@ -1,6 +1,7 @@
 {
   "profile": "lenss-org2",
-  "catalog": "collectionanalytics1",
+  "catalog": "lenss_ads_outreach",
+  "copy_outputs_from_catalog": "collectionanalytics1",
   "create_catalog": false,
   "schema_prefix": "lenss_msads",
   "warehouse_id": null,
@@ -10,7 +11,7 @@
   "pipeline_model": "databricks-gpt-oss-120b",
   "pipeline_fallback_model": "databricks-llama-4-maverick",
   "pipeline_campaigns": "all",
-  "genie_space_title": "LensS Microsoft Ads Analytics",
+  "genie_space_title": "LensS AdsOutreach Analytics",
   "lakebase_project": "lenss-collections-app",
   "lakebase_database": "chatappmsads",
   "app_name": "lenss-msads",

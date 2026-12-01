@@ -49,7 +49,7 @@ window.loadResponsibleAi = async function loadResponsibleAi() {
   el.innerHTML = `
   <div class="card rai-hero">
     <div class="eyebrow">Purpose and intended use</div>
-    <p>LensS Microsoft Ads answers questions about the pilot advertiser accounts, their campaigns, the recommendations drafted for them and the market evidence behind them, in plain language, from governed and certified data. It helps the ad seller's account team understand why accounts aren't spending, what to fix first and why to act now, and it shows each account's recommendation email. It <b>supports people's decisions</b>; it does not make decisions about individual customers, and it is not a forecasting tool.</p>
+    <p>LensS AdsOutreach answers questions about the pilot advertiser accounts, their campaigns, the recommendations drafted for them and the market evidence behind them, in plain language, from governed and certified data. It helps the ad seller's account team understand why accounts aren't spending, what to fix first and why to act now, and it shows each account's recommendation email. It <b>supports people's decisions</b>; it does not make decisions about individual customers, and it is not a forecasting tool.</p>
     <p class="score-reason">Answers are AI-generated. Every answer shows how well it was verified against the data, which data it used, and the exact SQL behind it.</p>
   </div>
 

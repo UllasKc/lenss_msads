@@ -1,4 +1,4 @@
-"""End-to-end smoke test against a *deployed* LensS Microsoft Ads app.
+"""End-to-end smoke test against a *deployed* LensS AdsOutreach app.
 
 Databricks Apps reject PATs at their front door and require OAuth. For headless
 testing this script authenticates as a service principal (M2M client

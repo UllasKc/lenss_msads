@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-command deploy of LensS Microsoft Ads into a Databricks workspace.
+"""One-command deploy of LensS AdsOutreach into a Databricks workspace.
 
     python deploy/deploy.py --config deploy/config/personal.json
 
@@ -7,6 +7,8 @@ Creates/updates, idempotently and in order:
   schemas    catalog (optional) + bronze/silver/gold/context schemas + raw_files and pipeline_outputs volumes
   ingest     uploads the ads-data CSVs and market PDFs, lands the CSVs as bronze tables (and the
              data dictionary workbook, when present, as context tables)
+  carryover  when config copy_outputs_from_catalog names an earlier catalog: copies its pipeline outputs (the
+             generated emails, PDFs and results) into this catalog's volume, so moving catalogs makes no LLM calls
   pipeline   runs the ML + NLP + GenAI recommendation pipeline (account emails) as a serverless Databricks job
              (model serving, no API keys) and loads its outputs as bronze tables. A full deploy
              reuses the last run's outputs when they exist; name it in --only to run it again.
@@ -42,7 +44,7 @@ from pathlib import Path
 
 DEPLOY_DIR = Path(__file__).resolve().parent
 REPO_DIR = DEPLOY_DIR.parent
-STEPS = ["schemas", "ingest", "pipeline", "campaigns", "transform", "views", "summary", "genie", "lakebase", "app", "smoke", "routing"]
+STEPS = ["schemas", "carryover", "ingest", "pipeline", "campaigns", "transform", "views", "summary", "genie", "lakebase", "app", "smoke", "routing"]
 # Run only when named in --only: the live routing test takes 10-15 minutes and real engine calls.
 ON_REQUEST = {"routing"}
 
@@ -58,7 +60,9 @@ CSV_FILES = {
 # The pipeline's outputs (lenss_<name>.jsonl, written by pipeline/ads_pipeline.py) -> bronze.pipeline_<name>.
 PIPELINE_TABLES = ["accounts", "cards", "findings", "market_support", "market_facts", "campaign_ml"]
 PIPELINE_CODE = ["ads_pipeline.py", "pdf_common.py", "benchmarks.py"]
-PIPELINE_DEPENDENCIES = ["pdfplumber", "reportlab", "scikit-learn", "scipy", "pandas", "numpy",
+# threadpoolctl: the runtime's own copy is older than the OpenBLAS that a fresh scikit-learn/numpy brings, and
+# prints harmless "Exception ignored ... get_config().split()" tracebacks from KMeans; a current one matches.
+PIPELINE_DEPENDENCIES = ["pdfplumber", "reportlab", "scikit-learn", "scipy", "pandas", "numpy", "threadpoolctl>=3.5",
                          "pydantic>=2", "matplotlib", "databricks-sdk>=0.40"]
 
 
@@ -227,7 +231,7 @@ def load_config(path: Path) -> dict:
         "pipeline_fallback_model": "databricks-llama-4-maverick",
         # Campaign-level emails: "all", or a list of campaign IDs ([] = none). One email takes about a minute.
         "pipeline_campaigns": [],
-        "genie_space_title": "LensS Microsoft Ads Analytics",
+        "genie_space_title": "LensS AdsOutreach Analytics",
         "genie_space_id": None,
         "lakebase_project": "lenss-collections-app",
         "lakebase_database": "chatappmsads",
@@ -257,6 +261,9 @@ def load_config(path: Path) -> dict:
         "app_telemetry": True,
         # Users or groups who may start the app besides its managers (read access to its source folder).
         "app_starters": [],
+        # Moving to a new catalog: the catalog the earlier deploy used. The carryover step copies its pipeline
+        # outputs (emails, PDFs, results) so the pipeline and campaigns steps reuse them instead of calling the LLM.
+        "copy_outputs_from_catalog": None,
     }
     for k, v in defaults.items():
         cfg.setdefault(k, v)
@@ -385,6 +392,40 @@ def step_ingest(db: Databricks, sql: Sql, cfg: dict) -> None:
                 log(f"  metadata.xlsx [{sheet}] -> {p}_context.{table} ({n} rows)")
     else:
         log("No misc/metadata.xlsx: data dictionary tables skipped")
+
+
+def step_carryover(db: Databricks, cfg: dict) -> None:
+    """Copies the pipeline outputs of the catalog named in copy_outputs_from_catalog into this catalog's
+    pipeline_outputs volume (once: skipped when this catalog already has outputs). The pipeline step then loads
+    them as tables and the campaigns step finds every campaign email, so no model is called. Tables, views and
+    the Genie space are rebuilt by the later steps from the uploaded data."""
+    src = cfg.get("copy_outputs_from_catalog")
+    if not src or src == cfg["catalog"]:
+        log("No earlier catalog to copy from (config copy_outputs_from_catalog)")
+        return
+    new = volume_paths(cfg)["output"]
+    if output_exists(db, cfg):
+        log(f"{new} already has pipeline outputs; nothing copied")
+        return
+    old = f"/Volumes/{src}/{cfg['schema_prefix']}_gold/pipeline_outputs/latest"
+    if db.run("fs", "ls", f"dbfs:{old}/lenss_accounts.jsonl", check=False, output_json=False) is None:
+        raise DeployError(f"No pipeline outputs in {old} to copy (config copy_outputs_from_catalog)")
+    with tempfile.TemporaryDirectory() as tmp:
+        db.run("fs", "cp", "-r", f"dbfs:{old}", tmp, "--overwrite", output_json=False)
+        found = list(Path(tmp).rglob("lenss_accounts.jsonl"))
+        if not found:
+            raise DeployError(f"Copying {old} found no lenss_accounts.jsonl")
+        base = found[0].parent
+        files = [f for f in base.rglob("*") if f.is_file()]
+        db.run("fs", "mkdir", f"dbfs:{new}", output_json=False)
+        for f in files:
+            rel = f.relative_to(base).as_posix()
+            if "/" in rel:
+                db.run("fs", "mkdir", f"dbfs:{new}/{rel.rsplit('/', 1)[0]}", output_json=False)
+            db.run("fs", "cp", str(f), f"dbfs:{new}/{rel}", "--overwrite", output_json=False)
+    if not output_exists(db, cfg):
+        raise DeployError(f"The copy to {new} did not land; check the volume permissions")
+    log(f"Copied {len(files)} pipeline output files from {old} to {new} (no model calls)")
 
 
 def output_exists(db: Databricks, cfg: dict) -> bool:
@@ -1284,7 +1325,7 @@ def step_app(db: Databricks, sql: Sql, cfg: dict, state: dict, cfg_path: Path) -
     ws_path = cfg["app_workspace_path"] or f"/Workspace/Users/{state['user']}/apps/{name}"
     space = db.run("genie", "get-space", state["genie_space_id"])
     spec = {
-        "description": "LensS Microsoft Ads: seller outreach command center, explorer, assistant and observability.",
+        "description": "LensS AdsOutreach: seller outreach command center, explorer, assistant and observability.",
         # No on-behalf-of-user scopes: the app calls Genie and SQL as its own service
         # principal, so users need only CAN_USE on the app and are never asked to
         # authorize anything. (Empty list also clears a scope set by an older deploy.)
@@ -1495,6 +1536,8 @@ def main() -> None:
             log(f"=== {step} ===")
             if step == "schemas":
                 step_schemas(sql, cfg)
+            elif step == "carryover":
+                step_carryover(db, cfg)
             elif step == "ingest":
                 step_ingest(db, sql, cfg)
             elif step == "pipeline":

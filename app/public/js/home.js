@@ -306,16 +306,54 @@ function renderActionCenter(s, o) {
   document.getElementById('toAccountManager')?.addEventListener('click', () => setPersona('am'));
 }
 
-/** 4. (continued) The campaigns behind the opportunity, most at stake first. */
-function renderPriority(o) {
+/** 4. (continued) Who to focus on today: the accounts (with a reason to engage now) or the campaigns, in one section. */
+let FOCUS = 'accounts';
+function focusAccounts(s, o) {
+  const facts = {};
+  (o.whyNow || []).forEach(f => { (facts[f.account_id] ||= []).push(f); });
+  // Most at stake first (EUR, so accounts compare fairly); the reason pairs the opportunity with the market's signal.
+  const rows = [...(o.accounts || [])].sort((a, b) => (num(b.revenue_opportunity_eur) || 0) - (num(a.revenue_opportunity_eur) || 0));
+  const total = num(s.revenue_opportunity_eur) || rows.reduce((t, a) => t + (num(a.revenue_opportunity_eur) || 0), 0) || 1;
+  return `<div class="focus-list">${rows.map((a, i) => {
+    const f = (facts[a.account_id] || [])[0];
+    const urg = num(a.urgency);
+    const share = Math.round(100 * (num(a.revenue_opportunity_eur) || 0) / total);
+    return `<div class="focus-acc" style="--acc:${ACCENT[a.vertical] || '#0B6E99'}">
+      <div class="fa-rank">${i + 1}</div>
+      <div class="fa-main">
+        <div class="fa-top"><b>${esc(a.vertical)} · ${esc(a.country)}</b><span class="muted mono">${esc(a.account_id)} · ${count(a.campaigns)} campaigns</span>
+          ${consChip(a.primary_constraint)}${urg !== null ? `<span class="chip ${urg >= 0.7 ? 'bad' : 'warn'}">market urgency ${Math.round(urg * 100)}%</span>` : ''}</div>
+        <div class="fa-why"><span class="fa-lab">Why engage now</span><b>${money(a.revenue_opportunity, a.currency)}</b> at stake this quarter (${share}% of the portfolio's opportunity): the account ${esc(constraintWords[a.primary_constraint] || a.primary_constraint || '—')}.
+          ${f ? `<span class="fa-signal"><span class="fa-vendor">${esc(f.vendor)}</span>${esc(f.account_vs_market)}</span>` : a.why_now_summary ? `<span class="fa-signal">${esc(a.why_now_summary)}</span>` : ''}</div>
+        <div class="fa-fix"><span class="fa-lab">Lead with</span>${esc(a.top_recommendation || '—')}</div>
+      </div>
+      <div class="fa-side"><div class="fa-opp">${money(a.revenue_opportunity, a.currency)}<small>opportunity</small></div>
+        <button class="btn sm" data-open-account="${esc(a.account_id)}">Open account &amp; email</button>
+        ${askBtn(`Why should we engage the ${a.vertical} account ${a.account_id} now? Give the opportunity, what limits it and the market signal.`, 'agent', 'Ask LensS')}</div>
+    </div>`;
+  }).join('')}</div>`;
+}
+function focusCampaigns(o) {
   const rows = o.priority || [];
   const top = rows.slice(0, 8);
-  panel('pnlPriority', 'The campaigns to fix first', `${count(rows.length)} campaigns carry the opportunity (material to their account, or flagged by the analysis). The 8 with the most at stake are shown. ${listBtn('material', `View all ${count(rows.length)}`, '', 'Campaigns to fix')}`,
-    { q: 'Which campaigns have the largest revenue opportunity and what is the recommended action for each?', mode: 'chat' },
-    `<div class="table-scroll flat"><table class="nice"><thead><tr><th>Campaign</th><th>Account</th><th>What limits it</th><th>Share won</th><th>Lost to rank · budget</th><th>Opportunity</th><th>Recommended action</th></tr></thead><tbody>
+  return `<div class="panel-sub" style="margin:-4px 0 10px">${count(rows.length)} campaigns carry the opportunity (material to their account, or flagged by the analysis). The 8 with the most at stake are shown. ${listBtn('material', `View all ${count(rows.length)}`, '', 'Campaigns to fix')}</div>
+    <div class="table-scroll flat"><table class="nice"><thead><tr><th>Campaign</th><th>Account</th><th>What limits it</th><th>Share won</th><th>Lost to rank · budget</th><th>Opportunity</th><th>Recommended action</th></tr></thead><tbody>
     ${top.map(r => `<tr class="click" data-open-campaign="${esc(r.campaign_id)}"><td><b>${esc(r.campaign_name)}</b><div class="muted">${esc(r.campaign_type)}</div></td><td class="mono">${esc(r.account_id)}</td>
       <td>${consChip(r.constraint_label)}</td><td>${pc(r.impression_share_pct)}</td><td>${pc(r.lost_to_rank_pct, 0)} · ${pc(r.lost_to_budget_pct, 0)}</td>
-      <td><b>${money(r.revenue_opportunity, r.currency)}</b></td><td>${esc(r.finding_action || '—')}</td></tr>`).join('')}</tbody></table></div>`);
+      <td><b>${money(r.revenue_opportunity, r.currency)}</b></td><td>${esc(r.finding_action || '—')}</td></tr>`).join('')}</tbody></table></div>`;
+}
+function renderFocus(s, o) {
+  const el = document.getElementById('pnlPriority');
+  if (!el) return;
+  const acc = FOCUS === 'accounts';
+  el.innerHTML = `<div class="panel-head focus-head"><div><h3>${acc ? 'Accounts to focus today' : 'Campaigns to fix first'}</h3>
+      <div class="panel-sub">${acc ? 'The accounts most worth a conversation now, most at stake first: each with its opportunity, what limits it and the market signal behind the email.'
+        : 'The campaigns behind the opportunity, most at stake first. Click one to open it.'}</div></div>
+    <div class="focus-pick"><label for="focusSel">Show</label><select id="focusSel"><option value="accounts">Accounts to focus today</option><option value="campaigns">Campaigns to fix first</option></select></div></div>
+    <div class="panel-body">${acc ? focusAccounts(s, o) : focusCampaigns(o)}</div>`;
+  const sel = document.getElementById('focusSel');
+  sel.value = FOCUS;
+  sel.addEventListener('change', () => { FOCUS = sel.value; renderFocus(s, o); });
 }
 
 /** 5. Why should customers act now? What is at stake per account, and the market evidence each email leads with. */
@@ -352,7 +390,7 @@ async function loadExec() {
   ['pnlAccountsSnap', 'pnlPriority', 'pnlOpportunity', 'pnlMarket'].forEach(id => { const el = document.getElementById(id); if (el && !el.innerHTML.trim()) el.innerHTML = skel; });
   const [s, o] = await Promise.all([summaryReady, overviewReady]);
   for (const fn of [() => renderHero(s, o), () => renderExecSummary(s, o), () => renderBookHealth(s, o), () => renderIssues(s, o),
-    () => renderActionCenter(s, o), () => renderPriority(o), () => renderWhyNow(s, o)]) run(fn);
+    () => renderActionCenter(s, o), () => renderFocus(s, o), () => renderWhyNow(s, o)]) run(fn);
   fillAccountPicker();
 }
 
@@ -387,6 +425,94 @@ function fillCampaignPicker() {
   amCampaign.value = AM.campaign;
 }
 amAccount.addEventListener('change', () => selectAccount(amAccount.value));
+
+// Search: any account or campaign by name, ID, vertical, country or type; Enter opens the first match.
+const amSearch = document.getElementById('amSearch');
+const amResults = document.getElementById('amResults');
+let searchHits = [], searchAt = 0;
+function runSearch() {
+  const q = amSearch.value.trim().toLowerCase();
+  if (!q) { amResults.hidden = true; searchHits = []; return; }
+  const words = q.split(/\s+/);
+  const hit = text => words.every(w => text.includes(w));
+  const accts = accountsOf().filter(a => hit(`${a.account_id} ${a.account_name} ${a.vertical} ${a.country}`.toLowerCase()))
+    .map(a => ({ kind: 'account', id: a.account_id, title: `${a.vertical} · ${a.country}`, sub: `${a.account_id} · ${a.account_name || ''}` }));
+  const camps = campaignsOf().filter(c => hit(`${c.campaign_id} ${c.campaign_name} ${c.campaign_type} ${c.account_id} ${c.vertical}`.toLowerCase()))
+    .map(c => ({ kind: 'campaign', id: c.campaign_id, title: c.campaign_name, sub: `${c.campaign_id} · ${c.campaign_type} · ${c.vertical}` }));
+  searchHits = [...accts, ...camps].slice(0, 10);
+  searchAt = 0;
+  amResults.innerHTML = searchHits.length ? searchHits.map((h, i) => `<button type="button" class="sr${i === searchAt ? ' on' : ''}" data-i="${i}">
+      <span class="sr-kind ${h.kind}">${h.kind === 'account' ? 'Account' : 'Campaign'}</span><span><b>${esc(h.title)}</b><small>${esc(h.sub)}</small></span></button>`).join('')
+    : '<div class="sr-none">No account or campaign matches.</div>';
+  amResults.hidden = false;
+}
+function pickHit(h) {
+  if (!h) return;
+  amSearch.value = '';
+  amResults.hidden = true;
+  if (h.kind === 'account') selectAccount(h.id); else selectCampaign(h.id);
+}
+if (amSearch) {
+  amSearch.addEventListener('input', runSearch);
+  amSearch.addEventListener('focus', runSearch);
+  amSearch.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { amResults.hidden = true; return; }
+    if (!searchHits.length) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      searchAt = (searchAt + (e.key === 'ArrowDown' ? 1 : searchHits.length - 1)) % searchHits.length;
+      amResults.querySelectorAll('.sr').forEach((b, i) => b.classList.toggle('on', i === searchAt));
+    } else if (e.key === 'Enter') { e.preventDefault(); pickHit(searchHits[searchAt]); }
+  });
+  amResults.addEventListener('mousedown', (e) => { const b = e.target.closest('.sr'); if (b) { e.preventDefault(); pickHit(searchHits[Number(b.dataset.i)]); } });
+  amSearch.addEventListener('blur', () => setTimeout(() => { amResults.hidden = true; }, 120));
+}
+
+// ---------------------------------------------------------------- Generate / Regenerate: the notes dialog
+// The account manager may add notes for small tweaks (emphasis, tone, what to lead with). The pipeline keeps
+// its rules, figures and format whatever the notes say; with no notes the email is written the standard way.
+const genDlg = document.createElement('dialog');
+genDlg.className = 'gen-dlg';
+genDlg.innerHTML = `<form method="dialog">
+  <div class="gd-head">${icon('spark')}<div><h3 id="gdTitle">Generate email</h3><p id="gdWhat"></p></div></div>
+  <label for="gdNotes">Notes for this email <span>(optional)</span></label>
+  <textarea id="gdNotes" maxlength="800" rows="4" placeholder="e.g. Lead with the budget recommendation. Keep it short. Mention the holiday peak coming up."></textarea>
+  <div class="gd-count"><span id="gdCount">0</span> / 800</div>
+  <div class="gd-rule">${icon('check', 'ico-xs')}<span>The email always follows the LensS rules and format and uses only the figures in the data and the market research. Notes adjust emphasis, tone and what to lead with. Leave empty to write it the standard way.</span></div>
+  <div class="gd-btns"><button value="cancel" class="btn ghost" type="submit">Cancel</button><button value="ok" class="btn" id="gdOk" type="submit">Generate</button></div>
+</form>`;
+document.body.appendChild(genDlg);
+const gdNotes = genDlg.querySelector('#gdNotes');
+gdNotes.addEventListener('input', () => { genDlg.querySelector('#gdCount').textContent = gdNotes.value.length; });
+genDlg.addEventListener('click', (e) => { if (e.target === genDlg) genDlg.close('cancel'); });
+/** Asks for optional notes; resolves to the notes ('' for none), or null when cancelled. */
+function askNotes({ title, what, ok }) {
+  genDlg.querySelector('#gdTitle').textContent = title;
+  genDlg.querySelector('#gdWhat').innerHTML = what;
+  genDlg.querySelector('#gdOk').textContent = ok;
+  gdNotes.value = '';
+  genDlg.querySelector('#gdCount').textContent = '0';
+  return new Promise((resolve) => {
+    genDlg.addEventListener('close', () => resolve(genDlg.returnValue === 'ok' ? gdNotes.value.trim() : null), { once: true });
+    genDlg.showModal();
+    gdNotes.focus();
+  });
+}
+const postJson = async (url, body) => {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+  return d;
+};
+/** Starts a campaign email (with notes); resolves true when started. */
+async function startCampaignEmail(c, regenerate) {
+  const notes = await askNotes({ title: regenerate ? 'Regenerate the campaign email' : 'Generate the campaign email',
+    what: `<b>${esc(c.campaign_name)}</b> <span class="muted mono">${esc(c.campaign_id)}</span>. Takes about 2–4 minutes in Databricks.${regenerate ? ' The new email replaces the current one (only the latest is kept).' : ''}`,
+    ok: regenerate ? 'Regenerate' : 'Generate' });
+  if (notes === null) return false;
+  try { await postJson(`/api/dashboard/campaign/${encodeURIComponent(c.campaign_id)}/generate`, { notes }); return true; }
+  catch (err) { alert('The email could not be generated: ' + err.message); return false; }
+}
 amCampaign.addEventListener('change', () => (amCampaign.value ? selectCampaign(amCampaign.value) : selectAccount(AM.account)));
 
 function destroyCharts() { AM.charts.forEach(c => { try { c.destroy(); } catch { /* ignore */ } }); AM.charts = []; }
@@ -433,9 +559,9 @@ function renderAccountChooser() {
 
 const sumBy = (rows, k) => rows.reduce((t, r) => t + (num(r[k]) || 0), 0);
 
-function campaignsTable(rows, cur) {
-  return `<div class="table-scroll"><table class="nice"><thead><tr><th>Campaign</th><th>Type</th><th>Constraint</th><th>Spend</th><th>Budget used</th><th>Impression share</th><th>Lost to rank · budget</th><th>ROAS</th><th>Opportunity</th><th>Pipeline finding</th></tr></thead><tbody>
-  ${rows.map(c => `<tr class="click" data-open-campaign="${esc(c.campaign_id)}"><td><b>${esc(c.campaign_name)}</b>${(AM.campaignEmails || new Set()).has(c.campaign_id) ? ' <span class="xp-tag ok">✉ email</span>' : ''}<div class="muted mono">${esc(c.campaign_id)}</div></td>
+function campaignsTable(rows, cur, selectable = false) {
+  return `<div class="table-scroll"><table class="nice"><thead><tr>${selectable ? '<th class="sel-cell"><input type="checkbox" id="selAll" aria-label="Select all campaigns"></th>' : ''}<th>Campaign</th><th>Type</th><th>Constraint</th><th>Spend</th><th>Budget used</th><th>Impression share</th><th>Lost to rank · budget</th><th>ROAS</th><th>Opportunity</th><th>Pipeline finding</th></tr></thead><tbody>
+  ${rows.map(c => `<tr class="click" data-open-campaign="${esc(c.campaign_id)}">${selectable ? `<td class="sel-cell"><input type="checkbox" class="sel-camp" value="${esc(c.campaign_id)}" aria-label="Select ${esc(c.campaign_name)}"></td>` : ''}<td><b>${esc(c.campaign_name)}</b>${(AM.campaignEmails || new Set()).has(c.campaign_id) ? ' <span class="xp-tag ok">✉ email</span>' : ''}<div class="muted mono">${esc(c.campaign_id)}</div></td>
     <td>${esc(c.campaign_type)}<div class="muted">${esc(c.campaign_subtype || '')}</div></td><td>${consChip(c.constraint_label)}</td>
     <td>${money(c.spend, cur)}</td><td>${pc(c.budget_utilization_pct, 0)}</td><td>${pc(c.impression_share_pct)}</td>
     <td>${pc(c.lost_to_rank_pct, 0)} · ${pc(c.lost_to_budget_pct, 0)}</td><td>${roas(c.roas)}</td>
@@ -500,16 +626,105 @@ function renderAccount(d) {
     <div class="diag"><div class="diag-meta">${consChip(a.primary_constraint)}${conf !== null ? `<span class="chip neutral">confidence ${Math.round(conf * 100)}%</span>` : ''}${urg !== null ? `<span class="chip ${urg >= 0.7 ? 'bad' : 'warn'}">market urgency ${Math.round(urg * 100)}%</span>` : ''}</div>
     <p>${esc(a.diagnosis || (e && e.ads_analysis ? e.ads_analysis.account_level_diagnosis : '') || '—')}</p>
     ${e && e.ads_analysis ? `<ul>${(e.ads_analysis.notable_patterns || []).map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}</div></div>`);
-  html.push(`<section class="am-sec"><h2>All campaigns <span class="sect-note">${(d.campaigns || []).length} campaigns; click one to see it alone</span></h2><div class="card panel">${campaignsTable(d.campaigns || [], cur)}</div></section>`);
+  const selectable = !!d.canGenerate;
+  html.push(`<section class="am-sec"><h2>All campaigns <span class="sect-note">${(d.campaigns || []).length} campaigns; click one to see it alone${selectable ? ', or tick several to write one email about them' : ''}</span></h2><div class="card panel">
+    ${selectable ? `<div class="sel-bar"><span id="selInfo">Tick campaigns to write one email about only those campaigns.</span><button class="btn sm" id="selGen" disabled>${icon('spark')}Generate email for selected</button></div>` : ''}
+    ${campaignsTable(d.campaigns || [], cur, selectable)}</div></section>`);
+  html.push(selectionSection(d));
   html.push(`<section class="am-sec"><h2>${icon('mail')} The recommendation email <span class="sect-note">ready to send, as the customer will read it${e && e.generated_at ? ` · drafted ${esc(String(e.generated_at).slice(0, 10))} by ${esc((e.models_used || [e.model]).join(', '))}` : ''}</span></h2>
     ${e ? emailHtml(d) : '<div class="card panel"><div class="fail-b">No recommendation email has been generated for this account yet (run the deploy\'s pipeline step).</div></div>'}</section>`);
   html.push(`<section class="am-sec"><h2>The evidence underneath <span class="sect-note">keyword, query, negative-keyword, ad and auction detail</span></h2><div class="card panel">${evidenceTabs(d, cur)}</div></section>`);
   document.getElementById('amBody').innerHTML = html.join('');
   if (e) { drawEmailCharts(e); document.getElementById('amCopy')?.addEventListener('click', (ev) => copyEmail(d, ev.currentTarget)); }
+  if (d.selectionEmail) {
+    drawEmailCharts(d.selectionEmail, 'sel');
+    document.getElementById('selCopy')?.addEventListener('click', (ev) => copyEmail({ email: d.selectionEmail }, ev.currentTarget));
+  }
+  wireSelection(d);
+}
+
+/** The email for campaigns the account manager chose: its state, the email and Regenerate (same campaigns). */
+function selectionSection(d) {
+  const a = d.account || {};
+  const g = d.selectionGeneration || {};
+  const e = d.selectionEmail;
+  const running = g.status === 'running';
+  if (!e && !running && g.status !== 'failed') return '';
+  const meta = d.selectionMeta || {};
+  const ids = (running ? g.campaign_ids : meta.campaignIds) || (e && e.campaign_ids) || [];
+  const names = ids.map(id => (d.campaigns || []).find(c => c.campaign_id === id)?.campaign_name || id);
+  const when = (v) => { const t = v ? new Date(v) : null; return t && !isNaN(t) ? t.toLocaleString() : ''; };
+  const note = running
+    ? `<div class="gen-note running"><span class="gen-spin" aria-hidden="true"></span><div><b>Writing one email for ${ids.length} campaigns</b> (${esc(names.join(', '))}). The recommendation pipeline is running in Databricks (started ${esc(when(g.requested_at))}${g.requested_by ? ` by ${esc(g.requested_by)}` : ''}). It takes about 3–5 minutes; this page updates by itself.${g.notes ? `<div class="gen-notes-used">Notes: “${esc(g.notes)}”</div>` : ''}${g.run_page_url ? ` <a href="${esc(g.run_page_url)}" target="_blank" rel="noopener">See the run</a>` : ''}</div></div>`
+    : g.status === 'failed' ? `<div class="gen-note failed"><b>The last attempt failed</b> (${esc(when(g.finished_at || g.requested_at))}): ${esc(g.error || 'unknown error')}${e ? '. The email below is the latest one that succeeded.' : '.'}</div>` : '';
+  const btns = e ? `<span class="gen-slot">
+      ${d.canGenerate ? `<button class="btn ghost sm" id="selRegen" ${running ? 'disabled' : ''}>${icon('spark')}Regenerate</button>` : ''}
+      <a class="btn ghost sm" href="/api/dashboard/pdf/selection/${encodeURIComponent(a.account_id)}">${icon('download')}PDF</a>
+      <button class="btn ghost sm" id="selCopy">${icon('copy')}Copy</button></span>` : '';
+  return `<section class="am-sec" id="selSection"><h2>${icon('mail')} Email for selected campaigns <span class="sect-note">${e
+    ? `${esc(names.join(' · '))}${e.generated_at ? ` · drafted ${esc(when(e.generated_at))}` : ''}${meta.by ? ` by ${esc(meta.by)}` : ''}${meta.notes ? ` · notes: “${esc(meta.notes)}”` : ''}`
+    : 'being written'}</span>${btns}</h2>${note}${e && !running ? emailHtml({ email: e, campaigns: d.campaigns || [] }, 'sel') : ''}</section>`;
+}
+
+function wireSelection(d) {
+  const a = d.account || {};
+  const boxes = [...document.querySelectorAll('.sel-camp')];
+  const info = document.getElementById('selInfo'), btn = document.getElementById('selGen'), all = document.getElementById('selAll');
+  const chosen = () => boxes.filter(b => b.checked).map(b => b.value);
+  const update = () => {
+    const n = chosen().length;
+    if (!btn) return;
+    btn.disabled = n === 0 || (d.selectionGeneration || {}).status === 'running';
+    btn.innerHTML = `${icon('spark')}${n === 1 ? 'Generate email for this campaign' : n > 1 ? `Generate one email for ${n} campaigns` : 'Generate email for selected'}`;
+    info.textContent = n ? `${n} of ${boxes.length} campaigns selected.` : 'Tick campaigns to write one email about only those campaigns.';
+    if (all) { all.checked = n === boxes.length && n > 0; all.indeterminate = n > 0 && n < boxes.length; }
+  };
+  boxes.forEach(b => b.addEventListener('change', update));
+  all?.addEventListener('change', () => { boxes.forEach(b => { b.checked = all.checked; }); update(); });
+  const startSelection = async (ids, regenerate) => {
+    const names = ids.map(id => (d.campaigns || []).find(c => c.campaign_id === id)?.campaign_name || id);
+    const notes = await askNotes({ title: regenerate ? 'Regenerate the email for the selected campaigns' : `One email for ${ids.length} campaigns`,
+      what: `<b>${esc(a.account_id)}</b> · ${names.map(esc).join(', ')}. The recommendations cover only these campaigns. Takes about 3–5 minutes in Databricks; the account's latest email for selected campaigns is replaced.`,
+      ok: regenerate ? 'Regenerate' : 'Generate' });
+    if (notes === null) return;
+    try { await postJson(`/api/dashboard/account/${encodeURIComponent(a.account_id)}/generate-selection`, { campaigns: ids, notes }); }
+    catch (err) { alert('The email could not be generated: ' + err.message); return; }
+    await selectAccount(a.account_id);
+    document.getElementById('selSection')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  btn?.addEventListener('click', async () => {
+    const ids = chosen();
+    if (ids.length === 1) {
+      const c = (d.campaigns || []).find(x => x.campaign_id === ids[0]);
+      if (c && await startCampaignEmail(c, (AM.campaignEmails || new Set()).has(c.campaign_id))) selectCampaign(c.campaign_id);
+    } else if (ids.length > 1) startSelection(ids, false);
+  });
+  document.getElementById('selRegen')?.addEventListener('click', () => {
+    const ids = (d.selectionMeta || {}).campaignIds || (d.selectionEmail || {}).campaign_ids || [];
+    if (ids.length > 1) startSelection(ids, true);
+  });
+  update();
+  if ((d.selectionGeneration || {}).status === 'running') watchSelection(a.account_id);
+}
+
+let selTimer = null;
+function watchSelection(aid) {
+  clearTimeout(selTimer);
+  selTimer = setTimeout(async () => {
+    if (AM.account !== aid || AM.campaign) return;
+    let st;
+    try { st = await getJson(`/api/dashboard/account/${encodeURIComponent(aid)}/selection-generation`); } catch { watchSelection(aid); return; }
+    if (AM.account !== aid || AM.campaign) return;
+    if (st.status === 'running') { watchSelection(aid); return; }
+    const y = window.scrollY;
+    await selectAccount(aid);
+    window.scrollTo({ top: y });
+  }, 10000);
 }
 
 // ---------------------------------------------------------------- the email, as a page
-function emailHtml(d) {
+const AFFECTS = { bid: ['gap', 'Bids'], quality_score: ['check', 'Ad quality'], budget_allocation: ['cash', 'Budget'], negative_keywords: ['slip', 'Negative keywords'] };
+function emailHtml(d, key = '') {
   const e = d.email, ec = e.email_copy || {}, aa = e.ads_analysis || {}, mm = e.market_mapping || {}, ro = e.rollup || {}, op = e.opportunity_sizing || {};
   const acc = e.account || {};
   const sym = acc.currency_symbol || acc.currency || '';
@@ -517,34 +732,46 @@ function emailHtml(d) {
   (mm.card_market_support || []).forEach(s => { support[s.card_title] = s.supporting_facts || []; });
   const idByName = {};
   (d.campaigns || []).forEach(c => { idByName[c.campaign_name] = c.campaign_id; });
-  const cards = (aa.recommendation_cards || []).map((c, i) => {
+  const recs = aa.recommendation_cards || [];
+  const prio = p => (['high', 'medium', 'low'].includes(String(p).toLowerCase()) ? String(p).toLowerCase() : 'low');
+  // At a glance: every recommendation in one line, so the customer sees the whole plan before the detail.
+  const glance = recs.length ? `<div class="rglance"><div class="rglance-h"><span>${icon('layers', 'ico-sm')}Your action plan at a glance</span>
+      <b>${recs.length} recommendation${recs.length === 1 ? '' : 's'} · ${recs.filter(c => prio(c.priority) === 'high').length} high priority</b></div>
+    <ol>${recs.map((c, i) => `<li class="pr-${prio(c.priority)}"><span class="rg-n">${i + 1}</span><span class="rg-t">${esc(c.title)}</span><span class="rg-p">${esc(c.priority)}</span><span class="rg-w">${esc(c.timeframe)}</span></li>`).join('')}</ol></div>` : '';
+  const cards = recs.map((c, i) => {
     const facts = support[c.title] || [];
     const ch = (e.charts?.cards || [])[i];
-    return `<div class="rec"><div class="rec-head"><span class="rec-n">${i + 1}</span><div><div class="rec-title">Recommendation ${i + 1}: ${esc(c.title)}</div>
-      <div class="rec-chips"><span class="rec-chip p-${esc(c.priority)}">${esc(c.priority)} priority</span><span class="rec-chip">${esc(String(c.affects).replace(/_/g, ' '))}</span><span class="rec-chip">${esc(c.timeframe)}</span></div></div></div>
-      <div class="rec-body"><div>
-        <div class="rec-lab">Analysis</div><div>${esc(c.what_data_shows)}</div>
-        ${facts.length ? `<div class="rec-lab">Market check</div><div class="rec-check">${facts.map(f => `<div><div class="v">${esc(f.vendor)}</div>${esc(f.account_vs_market)}</div>`).join('')}</div>` : ''}
-        <div class="rec-lab">Recommendation</div><ol>${(c.recommended_steps || []).map(s => `<li>${esc(s)}</li>`).join('')}</ol>
-        <div class="rec-lab">What to watch</div><div>${esc(c.what_to_watch)}</div>
-      </div><div>${ch ? `<div class="rec-lab">${esc(ch.title)}</div><div class="chart-box"><canvas data-card-chart="${i}"></canvas></div>` : '<div class="muted" style="font-size:12px">No graph: the data has no clean series for this recommendation.</div>'}</div></div></div>`;
+    const [aic, alabel] = AFFECTS[c.affects] || ['target', String(c.affects || '').replace(/_/g, ' ')];
+    return `<article class="rcard pr-${prio(c.priority)}">
+      <header class="rcard-head"><div class="rcard-num">${String(i + 1).padStart(2, '0')}</div>
+        <div class="rcard-titles"><div class="rcard-kicker">Recommendation ${i + 1} of ${recs.length}</div><h4>${esc(c.title)}</h4>
+          <div class="rcard-meta"><span class="rpill prio">${esc(c.priority)} priority</span><span class="rpill">${icon(aic, 'ico-xs')}${esc(alabel)}</span><span class="rpill">${icon('pulse', 'ico-xs')}${esc(c.timeframe)}</span></div></div></header>
+      <div class="rcard-body"><div class="rcard-main">
+        <div class="rblock issue"><div class="rblock-lab">${icon('eye', 'ico-xs')}What we see in your data</div><p>${esc(c.what_data_shows)}</p></div>
+        <div class="rblock action"><div class="rblock-lab">${icon('check', 'ico-xs')}What to do</div>
+          <ol class="rsteps">${(c.recommended_steps || []).map((st, k) => `<li><span class="rs-n">${k + 1}</span><span>${esc(st)}</span></li>`).join('')}</ol></div>
+        ${facts.length ? `<div class="rblock market"><div class="rblock-lab">${icon('gap', 'ico-xs')}Market check</div>${facts.map(f => `<blockquote><span class="mk-v">${esc(f.vendor)}</span>${esc(f.account_vs_market)}</blockquote>`).join('')}</div>` : ''}
+      </div><aside class="rcard-side">
+        ${ch ? `<div class="rchart"><div class="rblock-lab">${esc(ch.title)}</div><div class="chart-box"><canvas data-card-chart="${key}${i}"></canvas></div></div>` : ''}
+        <div class="rblock watch"><div class="rblock-lab">${icon('target', 'ico-xs')}How we'll know it worked</div><p>${esc(c.what_to_watch)}</p></div>
+      </aside></div></article>`;
   }).join('');
   const camps = Object.entries(ro.campaign_revenue || {}).map(([name, rev]) => `<button class="em-camp"${idByName[name] ? ` data-open-campaign="${esc(idByName[name])}"` : ''}>
     <b>${esc(name)}</b>Material contributor to this quarter's missed opportunity.<br>Estimated opportunity here: <em>${moneyFull(rev, sym)}</em></button>`).join('');
   return `<article class="email" style="--acc:${esc(acc.accent || ACCENT[acc.vertical] || '#2E4057')}">
     <div class="em-head"><span>From:</span><b>Seller, Paid Search Advertising</b><span>To:</span><b>Customer contact, ${esc(String(acc.vertical || '').toLowerCase())} advertiser</b><span>Subject:</span><b>${esc(ec.subject)}</b></div>
-    <div class="em-banner"><small>${e.scope === 'campaign' ? `Paid Search Campaign Review · ${esc(e.campaign_name)}` : 'Paid Search Account Review'}</small><h2>${esc(ec.banner_headline)}</h2></div>
+    <div class="em-banner"><small>${e.scope === 'campaign' ? `Paid Search Campaign Review · ${esc(e.campaign_name)}` : e.scope === 'selection' ? `Paid Search Campaign Review · ${esc((e.campaign_names || []).join(' · ') || e.campaign_name)}` : 'Paid Search Account Review'}</small><h2>${esc(ec.banner_headline)}</h2></div>
     <div class="em-body">
       <p>Hi [Customer name],</p><p>${esc(ec.hook)}</p>
       <div class="em-box"><h3>Why now</h3><ul>${(ec.why_now_bullets || []).map(b => `<li>${rich(b)}</li>`).join('')}</ul></div>
       <div class="em-charts">
-        <div class="em-chart"><h4>${esc(e.charts?.account_vs_benchmark?.title || 'Your account vs. vertical benchmark')}</h4><div class="chart-box"><canvas id="emChartBench"></canvas></div></div>
-        <div class="em-chart"><h4>${esc(e.charts?.demand_trend?.title || 'Demand trend')}</h4><div class="chart-box"><canvas id="emChartDemand"></canvas></div></div>
+        <div class="em-chart"><h4>${esc(e.charts?.account_vs_benchmark?.title || 'Your account vs. vertical benchmark')}</h4><div class="chart-box"><canvas id="emChartBench${key}"></canvas></div></div>
+        <div class="em-chart"><h4>${esc(e.charts?.demand_trend?.title || 'Demand trend')}</h4><div class="chart-box"><canvas id="emChartDemand${key}"></canvas></div></div>
       </div>
       <div class="em-stat"><div><small>${esc(ec.stat_label)}</small><b>${moneyFull(ro.revenue_opportunity, sym)}</b></div><span>${esc(ec.stat_sub)}</span></div>
       <p>${esc(ec.impact_line)}</p>
       <div class="em-sub">Where this shows up</div><p class="em-cap">${esc(ec.scope_intro)}</p><div class="em-camps">${camps}</div>
-      <div class="em-sub">What's holding you back</div><p class="em-cap">${esc(ec.cards_intro)}</p>${cards}
+      <div class="em-sub em-sub-big">What's holding you back, and what to do</div><p class="em-cap">${esc(ec.cards_intro)}</p>${glance}${cards}
       ${(aa.already_working || []).length ? `<p class="em-cap">${esc(ec.working_intro)}</p><div class="em-box good"><h3>Already working in your favor</h3><ul>${aa.already_working.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
       <p>${esc(ec.opportunity_intro)}</p>
       <div class="em-strip"><div><b>+${count(op.additional_impressions_estimate)}</b><span>More impressions this quarter</span></div>
@@ -557,18 +784,18 @@ function emailHtml(d) {
   </article>`;
 }
 
-function drawEmailCharts(e) {
+function drawEmailCharts(e, key = '') {
   const accent = e.account?.accent || ACCENT[e.account?.vertical] || '#2E4057';
   const b = e.charts?.account_vs_benchmark;
-  if (b) chart(document.getElementById('emChartBench'), { type: 'bar', data: { labels: b.categories,
+  if (b) chart(document.getElementById('emChartBench' + key), { type: 'bar', data: { labels: b.categories,
     datasets: Object.entries(b.series).map(([k, v], i) => ({ label: k, data: v, backgroundColor: i ? '#B8C4D0' : accent, borderRadius: 6 })) },
     options: { scales: { y: { beginAtZero: true, ticks: { callback: v => v + '%' } } } } });
   const t = e.charts?.demand_trend;
-  if (t) chart(document.getElementById('emChartDemand'), { type: 'line', data: { labels: t.categories,
+  if (t) chart(document.getElementById('emChartDemand' + key), { type: 'line', data: { labels: t.categories,
     datasets: Object.entries(t.series).map(([k, v], i) => ({ label: k, data: v, borderColor: i ? '#94A3B8' : accent, backgroundColor: i ? '#94A3B8' : accent, borderDash: i ? [5, 4] : [], tension: 0.25, pointRadius: 3 })) } });
   (e.charts?.cards || []).forEach((c, i) => {
     if (!c) return;
-    chart(document.querySelector(`canvas[data-card-chart="${i}"]`), { type: 'bar', data: { labels: c.labels.map(l => (l.length > 34 ? l.slice(0, 33) + '…' : l)),
+    chart(document.querySelector(`canvas[data-card-chart="${key}${i}"]`), { type: 'bar', data: { labels: c.labels.map(l => (l.length > 34 ? l.slice(0, 33) + '…' : l)),
       datasets: [{ label: c.unit, data: c.values, backgroundColor: accent, borderRadius: 5 }] },
       options: { indexAxis: 'y', plugins: { legend: { display: false } }, scales: { x: { beginAtZero: true } } } });
   });
@@ -665,7 +892,7 @@ function renderCampaign(d, acct) {
     ? `<div class="gen-note running"><span class="gen-spin" aria-hidden="true"></span><div><b>Writing this campaign's email.</b> The recommendation pipeline is running in Databricks (started ${esc(when(g.requested_at))}${g.requested_by ? ` by ${esc(g.requested_by)}` : ''}). It takes about 2–4 minutes; this page updates by itself.${g.run_page_url ? ` <a href="${esc(g.run_page_url)}" target="_blank" rel="noopener">See the run</a>` : ''}</div></div>`
     : g.status === 'failed' ? `<div class="gen-note failed"><b>The last attempt failed</b> (${esc(when(g.finished_at || g.requested_at))}): ${esc(g.error || 'unknown error')}${e ? '. The email below is the latest one that succeeded.' : '.'}</div>` : '';
   html.push(`<section class="am-sec"><h2>${icon('mail')} The campaign email <span class="sect-note">${e
-    ? `about this campaign only, ready to send${e.generated_at ? ` · drafted ${esc(when(e.generated_at) || String(e.generated_at).slice(0, 10))} by ${esc((e.models_used || [e.model]).join(', '))}` : ''}${meta && meta.source === 'app' && meta.by ? ` · generated by ${esc(meta.by)}` : ''}`
+    ? `about this campaign only, ready to send${e.generated_at ? ` · drafted ${esc(when(e.generated_at) || String(e.generated_at).slice(0, 10))} by ${esc((e.models_used || [e.model]).join(', '))}` : ''}${meta && meta.source === 'app' && meta.by ? ` · generated by ${esc(meta.by)}` : ''}${meta && meta.notes ? ` · notes: “${esc(meta.notes)}”` : ''}`
     : 'not generated yet for this campaign'}</span><span class="gen-slot">${genBtn}</span></h2>${genNote}
     ${e ? emailHtml({ email: e, campaigns: [c] })
       : running ? '' : `<div class="card panel"><p class="diag">No email has been generated for this campaign yet. ${d.canGenerate ? '<b>Generate email</b> writes one now from this campaign\'s own data and the market research (about 2–4 minutes). ' : ''}Until then the account's email covers it${share ? ` (its share: <b>${moneyFull(share, acct.email.account.currency_symbol)}</b>)` : ''}: <button class="ask-link plain" data-open-account="${esc(c.account_id)}">open the account email</button>.</p></div>`}</section>`);
@@ -675,20 +902,10 @@ function renderCampaign(d, acct) {
   if (e) { drawEmailCharts(e); document.getElementById('amCopy')?.addEventListener('click', (ev) => copyEmail(d, ev.currentTarget)); }
   document.getElementById('amGenerate')?.addEventListener('click', async (ev) => {
     const btn = ev.currentTarget;
-    if (e && !confirm('Regenerate this campaign\'s email? The new email replaces the current one (only the latest is kept).')) return;
     btn.disabled = true;
-    btn.innerHTML = `${icon('spark')}Starting…`;
-    try {
-      const r = await fetch(`/api/dashboard/campaign/${encodeURIComponent(c.campaign_id)}/generate`, { method: 'POST' });
-      const s = await r.json();
-      if (!r.ok) throw new Error(s.error || 'HTTP ' + r.status);
-    } catch (err) {
-      alert('The email could not be generated: ' + err.message);
-      btn.disabled = false;
-      btn.innerHTML = `${icon('spark')}${e ? 'Regenerate email' : 'Generate email'}`;
-      return;
-    }
-    selectCampaign(c.campaign_id);   // shows the running state, then follows it
+    const started = await startCampaignEmail(c, !!e);
+    btn.disabled = false;
+    if (started) selectCampaign(c.campaign_id);   // shows the running state, then follows it
   });
   if (running) watchGeneration(c.campaign_id);
   const tr = d.trend || [];
@@ -797,6 +1014,7 @@ document.getElementById('acctDialog').addEventListener('click', (e) => { if (e.t
 
 document.addEventListener('click', (e) => {
   const oc = e.target.closest('[data-open-campaign]');
+  if (oc && e.target.closest('.sel-cell')) return;
   if (oc) { e.preventDefault(); document.getElementById('acctDialog').close?.(); window.openCampaign(oc.dataset.openCampaign); return; }
   const oa = e.target.closest('[data-open-account]');
   if (oa) { e.preventDefault(); window.openAccount(oa.dataset.openAccount); return; }

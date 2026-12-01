@@ -1,4 +1,4 @@
-# LensS Microsoft Ads
+# LensS AdsOutreach
 
 Decision intelligence for Microsoft Ads seller outreach, built on Databricks by the Concentrix Data & Analytics Practice and presented as **Concentrix LensS**. Three pilot advertiser accounts (Insurance in Germany, Retail in Greece, Travel in the UK) are analysed with their campaigns and joined with external market research to draft the recommendation email the account team sends to each customer.
 
@@ -33,13 +33,14 @@ Steps, in order (`--only a,b` or `--skip a` to run part):
 | Step | What it does |
 |---|---|
 | `schemas` | `<catalog>.lenss_msads_{bronze,silver,gold,context}`, volumes `bronze.raw_files` and `gold.pipeline_outputs` |
+| `carryover` | Only with config `copy_outputs_from_catalog`: copies the generated emails from an earlier catalog, so a catalog move makes no model calls |
 | `ingest` | Uploads the 6 ads-data CSVs and 4 market PDFs, lands the CSVs as bronze tables and `misc/metadata.xlsx` as context tables |
 | `pipeline` | Runs the recommendation pipeline (account emails) as a serverless job and loads its outputs (`lenss_*.jsonl`) as bronze tables. A full deploy reuses the last run's outputs; `--only pipeline` writes the emails again |
 | `campaigns` | Campaign-level emails for config `pipeline_campaigns` (personal: one campaign, org: `"all"`). A full deploy generates only the missing ones; `--only campaigns` writes them again |
 | `transform` | Silver tables, `gold.business_rules_config` / `qry_rules`, the certified views |
 | `views` | Command Center and Explorer views |
 | `summary` | The executive summary, written from the views (no LLM) |
-| `genie` | The Genie space "LensS Microsoft Ads Analytics": 19 certified sources, instructions, examples, benchmarks |
+| `genie` | The Genie space "LensS AdsOutreach Analytics": 19 certified sources, instructions, examples, benchmarks |
 | `lakebase` | Database `chatappmsads`: chat history, usage log, answer cache, evaluations, memory |
 | `app` | The Databricks App `lenss-msads`: resources, grants (including READ VOLUME on the email PDFs), sync and deploy |
 | `smoke` | End-to-end test of the deployed URL (needs `LENSS_SMOKE_CLIENT_ID` / `LENSS_SMOKE_CLIENT_SECRET`) |

@@ -1,6 +1,6 @@
-# LensS Microsoft Ads: Handover
+# LensS AdsOutreach: Handover
 
-LensS Microsoft Ads is a Databricks App for Microsoft Ads account teams. It shows how each advertiser account and campaign is performing and what is limiting its traffic, and it estimates the revenue opportunity. It also writes a recommendation email for each account and campaign. The recommendations combine the account's own ads data with market research reports.
+LensS AdsOutreach is a Databricks App for Microsoft Ads account teams. It shows how each advertiser account and campaign is performing and what is limiting its traffic, and it estimates the revenue opportunity. It also writes a recommendation email for each account and campaign. The recommendations combine the account's own ads data with market research reports.
 
 Everything runs inside Databricks: Unity Catalog, a SQL warehouse, Genie, Lakebase Postgres, serverless jobs and Databricks model serving. No external AI service is used.
 
@@ -12,7 +12,7 @@ The app has four pages.
 
 | Page | What it shows |
 |---|---|
-| **Command Center** | Two personas, switched from the persona select in the top bar. **Executive** is a summary of all accounts, told as five chapters: the traffic, each account, what holds them back, what to fix first, and why act now. **Account manager** has account and campaign pickers: with an account selected the page covers that account and its campaigns; with a campaign selected it covers only that campaign, including its email and a **Generate / Regenerate email** button. |
+| **Command Center** | Two personas, switched from the persona select in the top bar. **Executive** is a summary of all accounts, told as five chapters: the traffic, each account, what holds them back, what to fix first (with a **Show** menu: *Accounts to focus today* or *Campaigns to fix first*), and why act now. **Account manager** has account and campaign pickers plus a **Search** box: with an account selected the page covers that account and its campaigns (tick campaigns to write **one email for the selected campaigns**); with a campaign selected it covers only that campaign, including its email and a **Generate / Regenerate email** button. Generating asks for optional **notes** for small tweaks. |
 | **Explorer** | Drill-down by account, vertical, campaign type, bid strategy and constraint, down to keywords, search terms and competitors. With no filters, its totals match the Command Center exactly. |
 | **Assistant** | Natural-language questions answered by a Genie space over the certified gold views. **Chat** mode uses the Genie conversation API; **Agent** mode uses the Genie responses API and streams back a longer analysis. Questions pass through guardrails, and answers are checked by a faithfulness judge. |
 | **Observability** | Usage, token cost, latency, feedback, evaluation runs and the AI-transparency page. |
@@ -29,7 +29,7 @@ Every number on the Command Center and Explorer comes from a certified gold view
 | Front end | Plain HTML, CSS and JavaScript, with no framework and no build step. The static files are served by FastAPI. |
 | Analytics data | Unity Catalog Delta tables and views (bronze → silver → gold), queried through a SQL warehouse. |
 | App database | **Lakebase Postgres** via psycopg (async pool), with OAuth tokens generated at runtime. It holds chat history, the usage log, the answer cache, evaluations and the generated emails. |
-| Assistant | **Genie space** "LensS Microsoft Ads Analytics", defined as code. |
+| Assistant | **Genie space** "LensS AdsOutreach Analytics", defined as code. |
 | AI models | Databricks model serving: `databricks-gpt-oss-120b` (pipeline emails, faithfulness judge), `databricks-llama-4-maverick` (pipeline fallback), `databricks-meta-llama-3-3-70b-instruct` (guardrails, routing, follow-ups), `databricks-gte-large-en` (answer cache embeddings). |
 | Recommendation pipeline | A serverless Databricks job running pandas, scikit-learn, TF-IDF and pdfplumber, with reportlab for the PDFs. |
 | Deployment | One Python script (`deploy/deploy.py`) that drives the Databricks CLI and REST APIs. |
@@ -55,7 +55,8 @@ app/                          The Databricks App
     dbx.py                    Databricks REST client (auth, JSON calls, downloads, SSE)
     sql.py                    SQL warehouse statement execution
     lakebase.py               Postgres pool with OAuth token refresh
-    emails.py                 Generate / Regenerate email: submits the pipeline job, polls it, stores the latest result
+    emails.py                 Generate / Regenerate email (one campaign, or several as scope 'selection', with optional notes):
+                              submits the pipeline job, polls it, stores the latest result
     genie_run.py              Genie chat (conversation API) and agent (responses API) calls
     answers.py                Shapes Genie output into the answer the UI renders
     router.py, auto_mode.py   Decides chat vs agent mode and platform-help vs data question
@@ -167,6 +168,7 @@ The pipeline is **not a saved Databricks Job**. It runs as one-time serverless r
 | Deploy, `pipeline` step | `run_pipeline_job` in `deploy/deploy.py` | Account emails, plus the configured campaign emails when it runs |
 | Deploy, `campaigns` step | `step_campaigns` in `deploy/deploy.py` | Campaign emails from the config's `pipeline_campaigns` (`"all"`, a list of IDs, or empty) |
 | App, **Generate / Regenerate** button | `start()` in `app/server/emails.py` | That one campaign, run as the app's service principal |
+| App, **Generate one email for N campaigns** | `start()` with scope `selection` (`--campaign-group`) | One email about only the ticked campaigns of an account (`selection_<account>_result.json`); never run by the deploy |
 
 ### When emails are regenerated
 
@@ -176,9 +178,9 @@ The pipeline is **not a saved Databricks Job**. It runs as one-time serverless r
 | Later full deploy | Reused | Only campaigns that have none yet |
 | `--only pipeline` | Regenerated | Regenerated |
 | `--only campaigns` | Unchanged | Regenerated |
-| Button in the app | Unchanged | That campaign only |
+| Button in the app | Unchanged | That campaign only (or one email for the selected campaigns) |
 
-Only the **latest** email per target is kept, in the Lakebase table `chatapp.generated_emails`. The account and campaign API endpoints show the Lakebase version when one exists, and otherwise fall back to the gold view.
+Only the **latest** email per target is kept, in the Lakebase table `chatapp.generated_emails` (a campaign; or, for selected campaigns, one per account, with `campaign_ids`). **Notes** typed when generating are passed to the pipeline (`--notes`, at most 800 characters) as quoted data: they adjust emphasis, tone and what to lead with, and the prompts tell the model they never change a figure, the schema or the format. With no notes the email is written exactly as at deploy time. The account and campaign API endpoints show the Lakebase version when one exists, and otherwise fall back to the gold view.
 
 ---
 
@@ -211,9 +213,10 @@ python deploy/deploy.py --config deploy/config/<workspace>.json
 
 ### Steps, in order
 
-`schemas` → `ingest` → `pipeline` → `campaigns` → `transform` → `views` → `summary` → `genie` → `lakebase` → `app` → `smoke` → `routing`
+`schemas` → `carryover` → `ingest` → `pipeline` → `campaigns` → `transform` → `views` → `summary` → `genie` → `lakebase` → `app` → `smoke` → `routing`
 
 - **app** creates or updates the app, binds its resources (warehouse, Genie space, Lakebase, model endpoints) and grants its service principal what it needs: read on the gold schema, write on `pipeline_outputs`, read on `raw_files`, and read on the pipeline code folder. It writes `app/app.yaml`, syncs the code and deploys.
+- **carryover** runs only when the config sets `copy_outputs_from_catalog`: it copies the generated emails, PDFs and results from that earlier catalog's `pipeline_outputs` volume, so moving to a new catalog makes no model calls. Everything else is rebuilt from the data folder.
 - **smoke** needs `LENSS_SMOKE_CLIENT_ID` and `LENSS_SMOKE_CLIENT_SECRET` (a service principal with access to the app).
 - The deploy keeps IDs it creates (Genie space, job runs) in `deploy/.state/<config>.json`.
 
@@ -231,6 +234,7 @@ python deploy/deploy.py --config deploy/config/<workspace>.json
 | `app_name`, `readers_group`, `demo_givers_group` | App and its permissions |
 | `guardrails`, `faithfulness_judge`, `follow_ups`, `auto_mode`, `semantic_cache`, `conversation_memory`, `platform_help` | AI feature settings and models |
 | `idle_stop_minutes`, `idle_stop_pause` | Stops the app compute when unused |
+| `copy_outputs_from_catalog` | When moving catalogs: the earlier catalog whose generated emails are copied (no model calls) |
 
 ---
 

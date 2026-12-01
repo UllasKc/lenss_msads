@@ -1,4 +1,4 @@
-"""Genie space definition for LensS Microsoft Ads, as code.
+"""Genie space definition for LensS AdsOutreach, as code.
 
 `build_serialized_space(gold, rules)` returns the dict that goes (JSON-encoded, as a string) into the
 `serialized_space` field of POST /api/2.0/genie/spaces or `databricks genie update-space`. Constraints
