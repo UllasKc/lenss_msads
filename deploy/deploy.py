@@ -408,7 +408,7 @@ def step_carryover(db: Databricks, cfg: dict) -> None:
         log(f"{new} already has pipeline outputs; nothing copied")
         return
     old = f"/Volumes/{src}/{cfg['schema_prefix']}_gold/pipeline_outputs/latest"
-    if db.run("fs", "ls", f"dbfs:{old}/lenss_accounts.jsonl", check=False, output_json=False) is None:
+    if not has_file(db, old, "lenss_accounts.jsonl"):
         raise DeployError(f"No pipeline outputs in {old} to copy (config copy_outputs_from_catalog)")
     with tempfile.TemporaryDirectory() as tmp:
         db.run("fs", "cp", "-r", f"dbfs:{old}", tmp, "--overwrite", output_json=False)
@@ -428,9 +428,21 @@ def step_carryover(db: Databricks, cfg: dict) -> None:
     log(f"Copied {len(files)} pipeline output files from {old} to {new} (no model calls)")
 
 
+def has_file(db: Databricks, folder: str, name: str) -> bool:
+    """True if the volume folder holds the file. Lists the folder, because some CLI versions can't `fs ls` a
+    single file. A missing folder is False; any other error (network, auth) stops the deploy, so a failed
+    check never looks like "no outputs" and starts a full, paid pipeline run."""
+    try:
+        listing = db.run("fs", "ls", f"dbfs:{folder}", output_json=False) or ""
+    except DeployError as err:
+        if re.search(r"not found|does not exist|no such file|no such directory|RESOURCE_DOES_NOT_EXIST|NOT_FOUND", str(err), re.I):
+            return False
+        raise
+    return name in {line.strip().rstrip("/").rsplit("/", 1)[-1] for line in listing.splitlines()}
+
+
 def output_exists(db: Databricks, cfg: dict) -> bool:
-    out = volume_paths(cfg)["output"]
-    return db.run("fs", "ls", f"dbfs:{out}/lenss_accounts.jsonl", check=False, output_json=False) is not None
+    return has_file(db, volume_paths(cfg)["output"], "lenss_accounts.jsonl")
 
 
 def pipeline_code_dir(cfg: dict, state: dict) -> str:
