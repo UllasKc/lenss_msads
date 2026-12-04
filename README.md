@@ -42,7 +42,7 @@ Steps, in order (`--only a,b` or `--skip a` to run part):
 | `summary` | The executive summary, written from the views (no LLM) |
 | `genie` | The Genie space "LensS AdsOutreach Analytics": 19 certified sources, instructions, examples, benchmarks |
 | `lakebase` | Database `chatappmsads`: chat history, usage log, answer cache, evaluations, memory |
-| `app` | The Databricks App `lenss-msads`: resources, grants (including READ VOLUME on the email PDFs), sync and deploy |
+| `app` | The Databricks App (`app_name` in the config, e.g. `lenss-adsoutreach`): resources, grants (including READ VOLUME on the email PDFs), sync and deploy |
 | `smoke` | End-to-end test of the deployed URL (needs `LENSS_SMOKE_CLIENT_ID` / `LENSS_SMOKE_CLIENT_SECRET`) |
 
 ## Run the app locally

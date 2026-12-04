@@ -161,7 +161,7 @@ The main options are `--input-dir`, `--output-dir`, `--model`, `--fallback-model
 
 ### How it runs
 
-The pipeline is **not a saved Databricks Job**. It runs as one-time serverless runs (`POST /api/2.2/jobs/runs/submit`), which appear under **Workflows → Job Runs** as "lenss-msads recommendation pipeline (…)". The deploy uploads `pipeline/` to the workspace, and each run uses that copy.
+The pipeline is **not a saved Databricks Job**. It runs as one-time serverless runs (`POST /api/2.2/jobs/runs/submit`), which appear under **Workflows → Job Runs** as "<app name> recommendation pipeline (…)", for example "lenss-adsoutreach recommendation pipeline (…)". The deploy uploads `pipeline/` to the workspace, and each run uses that copy.
 
 | Started by | Code | What it generates |
 |---|---|---|

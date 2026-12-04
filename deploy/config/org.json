@@ -14,7 +14,7 @@
   "genie_space_title": "LensS AdsOutreach Analytics",
   "lakebase_project": "lenss-collections-app",
   "lakebase_database": "chatappmsads",
-  "app_name": "lenss-msads",
+  "app_name": "lenss-adsoutreach",
   "app_dir": "app",
   "readers_group": "lenss-collections-readers",
   "demo_givers_group": "lenss-collections-demo-givers",
